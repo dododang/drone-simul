@@ -123,7 +123,7 @@ export async function loadGoogleCity(scene, id, { renderer, camera } = {}) {
   // ---------- 건물 벽에 부딪히기 ----------
   // 지난 장면 자리 → 지금 자리 사이에 벽이 있으면 벽 앞에서 멈춤
   const _dir = new THREE.Vector3(), _n = new THREE.Vector3(), _m = new THREE.Matrix3();
-  const RADIUS = 0.35;
+  const RADIUS = 0.6; // 드론 반지름 (프로펠러 끝까지)
   function collide(prev, drone) {
     _dir.subVectors(drone.pos, prev);
     const len = _dir.length();

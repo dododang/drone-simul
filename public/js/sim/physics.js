@@ -39,7 +39,7 @@ export const DEFAULT_PARAMS = {
   camMaxTilt: 32 * DEG,
   camYawRate: 125 * DEG,
   // 몸체
-  footHeight: 0.09,        // 바닥에서 몸체 중심까지
+  footHeight: 0.2,         // 바닥에서 몸체 중심까지 (드론 폭 약 1.1m)
 };
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);

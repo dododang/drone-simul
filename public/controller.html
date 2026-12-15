@@ -114,8 +114,8 @@
   .rc .lr { color: var(--dim); margin-top: 3px; }
 
   #stickSheet .close, #flightSheet .close { flex: none; }
-  /* 모드 1을 왼쪽, 모드 2를 오른쪽에 */
-  .card[data-stick="mode1"] { order: -1; }
+  /* 화면 이름 순서대로: 모드 1(mode2)을 왼쪽, 모드 2(mode1)를 오른쪽에 */
+  .card[data-stick="mode2"] { order: -1; }
   /* 가려지는 부분 크기를 읽기 위한 보이지 않는 상자 */
   #safe { position: fixed; visibility: hidden; pointer-events: none;
     padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
@@ -128,7 +128,7 @@
 
   <div class="top">
     <div class="conn"><span class="dot" id="dot"></span><span id="connText">연결 중…</span></div>
-    <button id="stickBtn">모드 2</button>
+    <button id="stickBtn">모드 1</button>
     <button id="flight">촬영 모드</button>
     <button id="mapBtn">맵</button>
     <button id="camera">시점</button>
@@ -150,7 +150,7 @@
       <p class="sub">어느 스틱으로 무엇을 움직일지 정하는 방식이에요. 실제 조종기와 똑같이 두 가지가 있어요. 나중에 위쪽 <b>모드</b> 버튼으로 언제든 바꿀 수 있어요.</p>
       <div class="cards two">
         <button class="card" data-stick="mode2">
-          <div class="t">모드 2 <span class="badge">추천</span></div>
+          <div class="t">모드 1 <span class="badge">추천</span></div>
           <div class="rc">
             <div class="stick"><div class="name">왼쪽 스틱</div>
               <div class="ud"><span class="u">▲ 상승</span> / <span class="dn">▼ 하강</span></div><div class="ud">스로틀</div>
@@ -162,7 +162,7 @@
           <div class="d">요즘 나오는 드론 대부분이 처음부터 이 방식이에요. <b>왼손은 높이와 방향</b>, <b>오른손은 어디로 갈지</b>를 맡아요. 처음 배운다면 이걸 고르세요.</div>
         </button>
         <button class="card" data-stick="mode1">
-          <div class="t">모드 1</div>
+          <div class="t">모드 2</div>
           <div class="rc">
             <div class="stick"><div class="name">왼쪽 스틱</div>
               <div class="ud"><span class="u">▲ 전진</span> / <span class="dn">▼ 후진</span></div><div class="ud">엘리베이터</div>
@@ -187,9 +187,9 @@
           <div class="t">잔디밭</div>
           <div class="d">넓은 잔디밭과 숲, 작은 마을. <b>처음 연습하기 좋아요.</b></div>
         </button>
-        <button class="card" data-map="smu">
-          <div class="t">상명대 주변 <span class="badge">실제 지도</span></div>
-          <div class="d">상명대 운동장에서 출발해요. 실제 지도(OpenStreetMap)의 건물·도로 배치와 <b>실제 언덕 높이</b>로 만든 홍지동 일대예요. 빈 주택가는 빌라로 채웠어요.</div>
+        <button class="card" data-map="city">
+          <div class="t">가상 도시 <span class="badge">5km</span></div>
+          <div class="d">직접 설계한 <b>서울의 구 하나 크기</b> 도시예요. 도심 빌딩숲, 빌라촌, 아파트 단지, 강과 산이 있어요. 중앙공원에서 출발해요.</div>
         </button>
       </div>
       <div class="cards two" style="margin-top:10px">

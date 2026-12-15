@@ -1,7 +1,7 @@
 // 휴대폰 조종기
 // 조종 방식 (실제 조종기와 같음)
-//  모드 2: 왼쪽 = 스로틀(위아래) + 방향 회전(좌우) / 오른쪽 = 앞뒤(위아래) + 좌우 이동(좌우)
-//  모드 1: 왼쪽 = 앞뒤(위아래) + 방향 회전(좌우) / 오른쪽 = 스로틀(위아래) + 좌우 이동(좌우)
+//  화면 이름 '모드 1' (안쪽 이름 mode2): 왼쪽 = 스로틀(위아래) + 방향 회전(좌우) / 오른쪽 = 앞뒤(위아래) + 좌우 이동(좌우)
+//  화면 이름 '모드 2' (안쪽 이름 mode1): 왼쪽 = 앞뒤(위아래) + 방향 회전(좌우) / 오른쪽 = 스로틀(위아래) + 좌우 이동(좌우)
 // 스틱은 네모난 범위 안에서 움직이고, 스로틀 스틱은 손을 떼도 그 자리에 남아요.
 // (촬영 모드에서는 스로틀도 가운데로 돌아옴 = 높이 유지)
 //
@@ -138,6 +138,13 @@ const net = connect('controller', {
     else if (msg.type === 'haptic') buzz(msg.ms || 30);
     else if (msg.type === 'telemetry') { telem = msg; telemAt = performance.now(); if (msg.map) currentMap = msg.map; updateConn(); }
     else if (msg.type === 'disarm') { setArm(false); if (msg.reason) toast(msg.reason); }
+    else if (msg.type === 'config' && !state.arm) {
+      // PC 홈 화면에서 고른 비행 모드·조종 방식을 따름 (날고 있을 때는 안 바꿈)
+      const changed = (msg.flightMode && msg.flightMode !== state.flight) || (msg.stickMode && msg.stickMode !== state.stickMode);
+      if (msg.stickMode && msg.stickMode !== state.stickMode) applyStickMode(msg.stickMode);
+      if (msg.flightMode && msg.flightMode !== state.flight) applyFlight(msg.flightMode);
+      if (changed) toast(`PC 설정을 따라요 · ${FLIGHT_NAMES[state.flight]} · ${state.stickMode === 'mode1' ? '모드 2' : '모드 1'}`, 2600);
+    }
   },
 });
 function updateConn() {
@@ -223,7 +230,7 @@ function applyStickMode(mode) {
   const before = state.stickMode;
   state.stickMode = mode;
   save('stickMode', mode);
-  stickBtn.textContent = mode === 'mode1' ? '모드 1' : '모드 2';
+  stickBtn.textContent = mode === 'mode1' ? '모드 2' : '모드 1';
   if (before && before !== mode) {
     // 스로틀이 다른 손으로 옮겨가니 두 스틱을 안전한 자리로
     state.L.y = 0; state.R.y = 0;
@@ -241,8 +248,8 @@ stickSheet.querySelectorAll('[data-stick]').forEach((b) => b.addEventListener('t
   closeSheet(stickSheet);
   net.send({ type: 'button', name: 'stickmode', value: state.stickMode });
   toast(state.stickMode === 'mode1'
-    ? '모드 1 · 왼쪽: 앞뒤·회전 / 오른쪽: 높이·좌우'
-    : '모드 2 · 왼쪽: 높이·회전 / 오른쪽: 앞뒤·좌우', 2600);
+    ? '모드 2 · 왼쪽: 앞뒤·회전 / 오른쪽: 높이·좌우'
+    : '모드 1 · 왼쪽: 높이·회전 / 오른쪽: 앞뒤·좌우', 2600);
   buzz(15);
 }));
 
@@ -286,7 +293,7 @@ document.getElementById('reload').addEventListener('tap', () => {
   location.reload();
 });
 // ---------- 맵 고르기 ----------
-const MAP_NAMES = { field: '잔디밭', smu: '상명대 주변', smusat: '상명대 (위성)', smuvw: '상명대 (실사)', tokyo: '도쿄', nyc: '뉴욕', sf: '샌프란시스코' };
+const MAP_NAMES = { field: '잔디밭', city: '가상 도시', smusat: '상명대 (위성)', smuvw: '상명대 (실사)', tokyo: '도쿄', nyc: '뉴욕', sf: '샌프란시스코' };
 let currentMap = null; // PC가 알려준 지금 맵
 const mapSheet = document.getElementById('mapSheet');
 document.getElementById('mapBtn').addEventListener('tap', () => {
@@ -413,7 +420,7 @@ layout();
 flightBtn.textContent = FLIGHT_NAMES[state.flight];
 updateHoldBtn();
 if (state.stickMode) applyStickMode(state.stickMode);
-else { stickBtn.textContent = '모드 2'; openSheet(stickSheet); }
+else { stickBtn.textContent = '모드 1'; openSheet(stickSheet); }
 if (throttleSprings()) setThr(0);
 else if (state.stickMode) setThr(-1);
 
@@ -509,7 +516,7 @@ function drawStick(side) {
 function drawThrottleBar() {
   const side = throttleSide();
   const s = sticks[side];
-  // 스로틀 막대는 스틱 안쪽(화면 가운데 쪽)에 (모드 2는 왼쪽 스틱 오른편, 모드 1은 오른쪽 스틱 왼편)
+  // 스로틀 막대는 스틱 안쪽(화면 가운데 쪽)에 (모드 1은 왼쪽 스틱 오른편, 모드 2는 오른쪽 스틱 왼편)
   const x = side === 'L' ? s.cx + R + 14 : s.cx - R - 22;
   const top = s.cy - R, h = R * 2;
   const v = thr();

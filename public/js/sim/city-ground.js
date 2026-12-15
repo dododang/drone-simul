@@ -106,7 +106,7 @@ export function addGroundDetail(material, detailTex) {
 }
 
 // ---------- 길 만들기 ----------
-export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround }) {
+export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround, chunkAt = null }) {
   const T = makeGroundTextures(maxAniso);
 
   // 교차로를 20m 칸에 담아 두고 가장 가까운 교차로까지 거리를 빨리 구함
@@ -152,52 +152,60 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround }) {
   }
 
   // 띠 하나 그리기: 가운데 선에서 옆으로 offA~offB 만큼, keep(i)가 참인 구간만
-  function strip(bk, sm, offA, offB, lift, uScale, vScale, keep = null) {
+  // 칸마다 그릇 (kind: 0 아스팔트, 1 보도블럭, 2 흰 선, 3 노란 선)
+  const bucket = () => ({ pos: [], uv: [], idx: [] });
+  const sets = new Map();
+  function bk(kind, x, z) {
+    const ch = chunkAt ? chunkAt(x, z) : null;
+    let st = sets.get(ch);
+    if (!st) { st = [bucket(), bucket(), bucket(), bucket()]; sets.set(ch, st); }
+    return st[kind];
+  }
+  function strip(kind, sm, offA, offB, lift, uScale, vScale, keep = null) {
     for (let i = 0; i + 1 < sm.length; i++) {
       if (keep && !keep(sm[i], sm[i + 1])) continue;
-      const s = bk.pos.length / 3;
+      const b = bk(kind, sm[i].x, sm[i].z);
+      const s = b.pos.length / 3;
       for (const q of [sm[i], sm[i + 1]]) {
         for (const off of [offA, offB]) {
           const x = q.x + q.nx * off, z = q.z + q.nz * off;
-          bk.pos.push(x, groundAt(x, z) + lift, z);
-          bk.uv.push(q.d / uScale, off / vScale);
+          b.pos.push(x, groundAt(x, z) + lift, z);
+          b.uv.push(q.d / uScale, off / vScale);
         }
       }
-      bk.idx.push(s, s + 2, s + 1, s + 1, s + 2, s + 3);
+      b.idx.push(s, s + 2, s + 1, s + 1, s + 2, s + 3);
     }
   }
   // 네모 하나 (횡단보도 줄무늬): 가운데 (cx,cz), 길 방향 (dx,dz), 길이 L, 폭 W
-  function rect(bk, cx, cz, dx, dz, L, W, lift) {
-    const nx = -dz, nz = dx, s = bk.pos.length / 3;
+  function rect(kind, cx, cz, dx, dz, L, W, lift) {
+    const nx = -dz, nz = dx, B = bk(kind, cx, cz), s = B.pos.length / 3;
     for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
       const x = cx + dx * L / 2 * a + nx * W / 2 * b, z = cz + dz * L / 2 * a + nz * W / 2 * b;
-      bk.pos.push(x, groundAt(x, z) + lift, z);
-      bk.uv.push(0, 0);
+      B.pos.push(x, groundAt(x, z) + lift, z);
+      B.uv.push(0, 0);
     }
-    bk.idx.push(s, s + 2, s + 1, s, s + 3, s + 2);
+    B.idx.push(s, s + 2, s + 1, s, s + 3, s + 2);
   }
-
-  const bucket = () => ({ pos: [], uv: [], idx: [] });
-  const asphaltB = bucket(), paverB = bucket(), whiteB = bucket(), yellowB = bucket();
+  const ASPHALT = 0, PAVER = 1, WHITE = 2, YELLOW = 3;
 
   for (const rd of data.roads) {
     const w = rd.w;
     if (rd.f) { // 인도·산책길: 보도블럭
-      strip(paverB, samples(rd.p, 3), -w / 2, w / 2, 0.08, 2, 2);
+      strip(PAVER, samples(rd.p, 3), -w / 2, w / 2, 0.08, 2, 2);
       continue;
     }
     const sm = samples(rd.p, 3);
     // 차도 (아스팔트)
-    strip(asphaltB, sm, -w / 2, w / 2, 0.14, 4, 4);
+    strip(ASPHALT, sm, -w / 2, w / 2, 0.14, 4, 4);
     // 보도 (차 두 대 이상 다니는 길 양옆)
     if (w >= 7) {
-      strip(paverB, sm, w / 2, w / 2 + 2.2, 0.1, 2, 2);
-      strip(paverB, sm, -w / 2 - 2.2, -w / 2, 0.1, 2, 2);
+      strip(PAVER, sm, w / 2, w / 2 + 2.2, 0.1, 2, 2);
+      strip(PAVER, sm, -w / 2 - 2.2, -w / 2, 0.1, 2, 2);
     }
     if (w < 7) continue; // 골목길은 선 없음
 
     // ----- 차선 표시 (1m마다 점) -----
-    const fine = samples(rd.p, 1);
+    const fine = samples(rd.p, 2); // 2m마다 (점선 3m·빈칸 5m가 대충 맞음)
     const R = Math.max(7, w * 0.7); // 교차로에서 이만큼은 비움
     for (const q of fine) q.j = junctionDist(q.x, q.z);
     const outJ = (a, b) => a.j > R && b.j > R;
@@ -206,21 +214,21 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround }) {
     const lift = 0.2;
     if (!rd.o) {
       // 노란 중앙선 (큰 길은 두 줄)
-      if (w >= 12) { strip(yellowB, fine, -0.12 - L, -0.12, lift, 1, 1, outJ); strip(yellowB, fine, 0.12, 0.12 + L, lift, 1, 1, outJ); }
-      else strip(yellowB, fine, -L / 2, L / 2, lift, 1, 1, outJ);
+      if (w >= 12) { strip(YELLOW, fine, -0.12 - L, -0.12, lift, 1, 1, outJ); strip(YELLOW, fine, 0.12, 0.12 + L, lift, 1, 1, outJ); }
+      else strip(YELLOW, fine, -L / 2, L / 2, lift, 1, 1, outJ);
     }
     // 흰 차선 점선 (한쪽에 차로가 둘 이상일 때)
     const half = rd.o ? w : w / 2;
     const lanes = Math.floor((half - 0.4) / 3.2);
     for (let k = 1; k < lanes; k++) {
       const base = rd.o ? -w / 2 + k * 3.2 : k * 3.2;
-      strip(whiteB, fine, base - L / 2, base + L / 2, lift, 1, 1, dashed);
-      if (!rd.o) strip(whiteB, fine, -base - L / 2, -base + L / 2, lift, 1, 1, dashed);
+      strip(WHITE, fine, base - L / 2, base + L / 2, lift, 1, 1, dashed);
+      if (!rd.o) strip(WHITE, fine, -base - L / 2, -base + L / 2, lift, 1, 1, dashed);
     }
     // 가장자리 흰 선
     if (w >= 8) {
-      strip(whiteB, fine, w / 2 - 0.35 - L, w / 2 - 0.35, lift, 1, 1, outJ);
-      strip(whiteB, fine, -w / 2 + 0.35, -w / 2 + 0.35 + L, lift, 1, 1, outJ);
+      strip(WHITE, fine, w / 2 - 0.35 - L, w / 2 - 0.35, lift, 1, 1, outJ);
+      strip(WHITE, fine, -w / 2 + 0.35, -w / 2 + 0.35 + L, lift, 1, 1, outJ);
     }
     // 횡단보도: 교차로 구역에 들어가기 직전·나온 직후 (큰 길만)
     if (w >= 8) {
@@ -232,26 +240,30 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround }) {
         const back = enter ? -1 : 1; // 교차로 반대쪽으로 2m 물러나서
         const cx = q.x + q.dx * back * 2, cz = q.z + q.dz * back * 2;
         for (let off = -w / 2 + 0.6; off <= w / 2 - 0.6; off += 0.9) {
-          rect(whiteB, cx + q.nx * off, cz + q.nz * off, q.dx, q.dz, 3, 0.45, lift);
+          rect(WHITE, cx + q.nx * off, cz + q.nz * off, q.dx, q.dz, 3, 0.45, lift);
         }
       }
     }
   }
 
-  const meshOf = (bk, mat) => {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uv, 2));
-    geo.setIndex(bk.idx);
-    geo.computeVertexNormals();
-    const m = new THREE.Mesh(geo, mat);
-    m.receiveShadow = true;
-    scene.add(m);
-    return m;
-  };
-  meshOf(paverB, new THREE.MeshStandardMaterial({ map: T.pavers, roughness: 0.95, side: THREE.DoubleSide, ...onGround(1) }));
-  meshOf(asphaltB, new THREE.MeshStandardMaterial({ map: T.asphalt, roughness: 0.92, side: THREE.DoubleSide, ...onGround(2) }));
-  meshOf(whiteB, new THREE.MeshStandardMaterial({ color: '#e9e9e4', roughness: 0.75, side: THREE.DoubleSide, ...onGround(3) }));
-  meshOf(yellowB, new THREE.MeshStandardMaterial({ color: '#e3b23c', roughness: 0.75, side: THREE.DoubleSide, ...onGround(3) }));
+  const mats = [
+    new THREE.MeshStandardMaterial({ map: T.asphalt, roughness: 0.92, side: THREE.DoubleSide, ...onGround(2) }),
+    new THREE.MeshStandardMaterial({ map: T.pavers, roughness: 0.95, side: THREE.DoubleSide, ...onGround(1) }),
+    new THREE.MeshStandardMaterial({ color: '#e9e9e4', roughness: 0.75, side: THREE.DoubleSide, ...onGround(3) }),
+    new THREE.MeshStandardMaterial({ color: '#e3b23c', roughness: 0.75, side: THREE.DoubleSide, ...onGround(3) }),
+  ];
+  for (const [ch, st] of sets) {
+    st.forEach((b, kind) => {
+      if (!b.idx.length) return;
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(b.pos, 3));
+      geo.setAttribute('uv', new THREE.Float32BufferAttribute(b.uv, 2));
+      geo.setIndex(b.idx);
+      geo.computeVertexNormals();
+      const m = new THREE.Mesh(geo, mats[kind]);
+      m.receiveShadow = true;
+      (ch ? ch.group : scene).add(m);
+    });
+  }
   return { detail: T.detail };
 }

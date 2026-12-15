@@ -135,7 +135,7 @@ export async function loadVworld(scene, id, { renderer, camera } = {}) {
   // 광선 쏘기도 지도를 한 번 더 그리는 거라, 벽 충돌은 3장면에 한 번만 확인
   // (그 사이에 움직인 길 전체를 한 번에 검사하니까 벽을 뚫고 지나가지는 않음)
   const _dir = new THREE.Vector3();
-  const RADIUS = 0.35;
+  const RADIUS = 0.6; // 드론 반지름 (프로펠러 끝까지)
   const checkFrom = new THREE.Vector3();
   let hasCheckFrom = false;
   function collide(prev, drone) {
@@ -282,7 +282,7 @@ export async function loadVworld(scene, id, { renderer, camera } = {}) {
       const hgt = Math.max(0, dronePos.y - gy);
       blob.visible = hgt < 40;
       blob.position.set(dronePos.x, gy + 0.05, dronePos.z);
-      blob.scale.setScalar(0.9 + hgt * 0.06);
+      blob.scale.setScalar(1.6 + hgt * 0.08);
       blob.material.opacity = Math.max(0, 1 - hgt / 40);
 
       cam.updateMatrixWorld();

@@ -4,7 +4,7 @@
 //   shop = 상가 1층 (유리 가게 + 간판), 8칸짜리
 import * as THREE from 'three';
 
-export const BAY = 3.2;    // 창문 한 칸 폭 (m)
+export const BAY = 4.5;    // 창문 한 칸 폭 (m) — 넓을수록 창문이 듬성듬성
 export const FLOOR = 3.0;  // 한 층 높이 (m)
 const S = 512;             // 캔버스 크기
 const CW = S / 4;          // 한 칸 (px)
@@ -83,8 +83,9 @@ function brick(r) {
     g.fillStyle = '#d9d4c9'; g.fillRect(0, j * CW + CW - 8, S, 8);
     for (let i = 0; i < 4; i++) {
       const x = i * CW, y = j * CW;
+      if (i === 1) continue; // 창문 없는 벽
       if (i === 2) windowAt(g, x + CW * 0.3, y + CW * 0.2, CW * 0.4, CW * 0.3, r, { split: false, bars: true }); // 화장실 작은 창
-      else windowAt(g, x + CW * 0.14, y + CW * 0.18, CW * 0.72, CW * 0.52, r, { rail: i === 3 });
+      else windowAt(g, x + CW * 0.18, y + CW * 0.2, CW * 0.64, CW * 0.48, r, { rail: i === 3 });
     }
   }
   grime(g, S, S, r, 0.06);
@@ -187,6 +188,47 @@ function plaster(r) {
   return c;
 }
 
+// 6 유리 빌딩 (커튼월: 층마다 유리, 가는 금속 틀)
+function glass(r) {
+  const [c, g] = canvas();
+  for (let j = 0; j < 4; j++) {
+    const y = j * CW;
+    const grad = g.createLinearGradient(0, y, 0, y + CW);
+    grad.addColorStop(0, '#6f93ad'); grad.addColorStop(0.6, '#3f6580'); grad.addColorStop(1, '#2f4d63');
+    g.fillStyle = grad;
+    g.fillRect(0, y, S, CW);
+    // 유리판마다 반사가 조금씩 다르게
+    for (let x = 0; x < S; x += CW / 2) {
+      g.fillStyle = `rgba(220,235,250,${0.04 + r() * 0.16})`;
+      g.fillRect(x, y, CW / 2, CW);
+    }
+    // 층 사이 띠 (불투명 유리)
+    g.fillStyle = '#2b3c49'; g.fillRect(0, y + CW - 14, S, 14);
+    // 금속 틀
+    g.fillStyle = '#9aa6ae';
+    for (let x = 0; x < S; x += CW / 2) g.fillRect(x - 1.5, y, 3, CW);
+    g.fillRect(0, y + CW - 15, S, 2);
+  }
+  return c;
+}
+
+// 7 창고·공장 (골함석 벽 + 셔터)
+function warehouse(r) {
+  const [c, g] = canvas();
+  g.fillStyle = '#b8bcbf'; g.fillRect(0, 0, S, S);
+  // 세로 골 무늬
+  for (let x = 0; x < S; x += 8) { g.fillStyle = 'rgba(0,0,0,0.12)'; g.fillRect(x, 0, 3, S); g.fillStyle = 'rgba(255,255,255,0.12)'; g.fillRect(x + 4, 0, 2, S); }
+  // 아래쪽 셔터 두 개 + 위쪽 띠창
+  for (const x of [CW * 0.4, CW * 2.4]) {
+    g.fillStyle = '#7d8388'; g.fillRect(x, S - CW * 1.6, CW * 1.2, CW * 1.6);
+    for (let y = S - CW * 1.6; y < S; y += 6) { g.fillStyle = 'rgba(0,0,0,0.2)'; g.fillRect(x, y, CW * 1.2, 2); }
+  }
+  g.fillStyle = '#4c6274'; g.fillRect(0, CW * 0.5, S, CW * 0.25);
+  g.fillStyle = '#2f6fb0'; g.fillRect(0, 0, S, 18); // 파란 띠
+  grime(g, S, S, r, 0.08);
+  return c;
+}
+
 // 상가 1층: 유리 가게 + 간판 (8칸)
 function shopGround(r) {
   const [c, g] = canvas(S * 2, CW);
@@ -218,7 +260,7 @@ function shopGround(r) {
 export function makeFacades(maxAniso) {
   const r = rng(2024);
   return {
-    walls: [brick, tile, apt, shopUpper, office, plaster].map((f) => toTexture(f(r), maxAniso)),
+    walls: [brick, tile, apt, shopUpper, office, plaster, glass, warehouse].map((f) => toTexture(f(r), maxAniso)),
     shop: toTexture(shopGround(r), maxAniso),
   };
 }
@@ -226,9 +268,12 @@ export function makeFacades(maxAniso) {
 // 스타일마다 벽 색을 살짝 바꿀 때 쓰는 색 (곱하기). 같은 스타일이라도 집집마다 조금씩 다르게
 export const TINTS = [
   ['#ffffff', '#f3e2d8', '#e8d6cc', '#ffe9dc'],          // 벽돌
-  ['#ffffff', '#f2ece2', '#e6e8ec', '#f6efe2', '#e8e0d4'], // 타일
-  ['#ffffff', '#f5f3ee', '#eef1f4'],                     // 아파트
-  ['#ffffff', '#eee8dc', '#e4e6ea'],                     // 상가
-  ['#ffffff', '#eef2f4', '#f4f1ea'],                     // 캠퍼스·업무
-  ['#ffffff', '#fbf3e4', '#eef4ee', '#f6ece8'],          // 회벽
+  // 타일 (빌라는 파스텔 색도 섞음: 분홍·민트·노랑·하늘)
+  ['#ffffff', '#f2ece2', '#e6e8ec', '#f6efe2', '#e8e0d4', '#f7dedb', '#dcefe6', '#f6efcf', '#dde9f6'],
+  ['#ffffff', '#f5f3ee', '#eef1f4', '#f3ece4'],          // 아파트
+  ['#ffffff', '#eee8dc', '#e4e6ea', '#f0e2d6'],          // 상가
+  ['#ffffff', '#eef2f4', '#f4f1ea', '#e9ecef'],          // 캠퍼스·업무
+  ['#ffffff', '#fbf3e4', '#eef4ee', '#f6ece8', '#f8e8c8', '#e4eef8'], // 회벽
+  ['#ffffff', '#d9f0e8', '#e6e2f6', '#d6e4f2', '#f2e8d8'], // 유리 (청록·보라·하늘·금빛 유리)
+  ['#ffffff', '#e8ecef', '#f0ebe0'],                     // 창고
 ];

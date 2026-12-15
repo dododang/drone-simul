@@ -96,7 +96,7 @@ export function addSkyAndSun(scene, { quality = 1, fogNear = 120, fogFar = 520 }
   const sun = new THREE.DirectionalLight('#fff4e0', 2.4);
   sun.position.set(40, 80, 25);
   sun.castShadow = true;
-  const sm = quality > 0.7 ? 2048 : 1024;
+  const sm = quality >= 1 ? 4096 : quality > 0.7 ? 2048 : 1024;
   sun.shadow.mapSize.set(sm, sm);
   const sc = sun.shadow.camera;
   sc.left = sc.bottom = -45; sc.right = sc.top = 45;

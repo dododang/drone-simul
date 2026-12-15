@@ -136,6 +136,28 @@ function padTexture() {
   return t;
 }
 
+// 기와 지붕 무늬 (가로 줄 + 기와 끝 그림자) 2m x 1.2m
+function roofTileTexture() {
+  const W = 256, Hh = 154;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = Hh;
+  const g = c.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, Hh);
+  const r = rng(5);
+  for (let y = 0; y < Hh; y += 22) {
+    for (let x = 0; x < W; x += 16) {
+      const v = 200 + Math.floor(r() * 50);
+      g.fillStyle = `rgb(${v},${v},${v})`;
+      g.fillRect(x + 1, y, 14, 20);
+    }
+    g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(0, y + 19, W, 3);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 const GROUND_COLORS = [
   '#8f8b82', // 0 동네 바닥 (콘크리트)
   '#5f8a46', // 1 공원·잔디
@@ -159,8 +181,27 @@ export async function loadCity(scene, id, { quality = 1, renderer = null, onProg
 }
 
 export function buildCity(scene, data, { quality = 1, sat = null, renderer = null } = {}) {
-  const env = addSkyAndSun(scene, { quality, fogNear: sat ? 400 : 180, fogFar: sat ? 1400 : 950 });
+  const V = data.view || {};
+  const env = addSkyAndSun(scene, { quality, fogNear: V.fogNear || (sat ? 400 : 180), fogFar: V.fogFar || (sat ? 1400 : 950) });
   const maxAniso = renderer ? renderer.capabilities.getMaxAnisotropy() : 8;
+
+  let leafHi = null, leafLo = null; // 나무 잎 모양 (가까이/멀리)
+
+  // ---------- 400m 칸 ----------
+  // 건물·길·나무를 칸마다 따로 묶어서, 화면에 들어온 칸만 그리고 먼 칸은 안 그림.
+  // 그림자는 드론 근처 칸만 만듦 (update에서 매번 정함)
+  const CH = 400;
+  const chunks = new Map();
+  function chunkAt(x, z) {
+    const i = Math.floor(x / CH), j = Math.floor(z / CH), k = i + ',' + j;
+    let c = chunks.get(k);
+    if (!c) {
+      c = { group: new THREE.Group(), trees: new THREE.Group(), cx: (i + 0.5) * CH, cz: (j + 0.5) * CH, casters: [] };
+      scene.add(c.group, c.trees); // 나무는 따로 (더 가까이에서만 그림)
+      chunks.set(k, c);
+    }
+    return c;
+  }
   let satTex = null;
   if (sat) {
     satTex = new THREE.CanvasTexture(sat.canvas);
@@ -214,10 +255,8 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
     // 위성사진 맵: 사진에 이미 그림자·밝기가 들어 있어서 빛 계산 없이 사진 색 그대로
     terrainMat = sat
       ? new THREE.MeshBasicMaterial({ map: satTex, toneMapped: false })
-      : null;
-    const mesh = new THREE.Mesh(geo, sat
-      ? terrainMat
-      : new THREE.MeshStandardMaterial({ vertexColors: true, map: noiseTexture(), roughness: 1 }));
+      : new THREE.MeshStandardMaterial({ vertexColors: true, map: noiseTexture(), roughness: 1 });
+    const mesh = new THREE.Mesh(geo, terrainMat);
     mesh.receiveShadow = true;
     scene.add(mesh);
 
@@ -267,19 +306,27 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
   const roadMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide, ...onGround(1) });
   const streams = new THREE.Mesh(ribbon(data.streams, 0.12, () => '#4d7ea3', (s) => s.w), roadMat);
   // 차도·보도·차선·횡단보도는 자료로 직접 그림 (가까이 가도 또렷하게)
-  const ground = buildRoads(scene, data, groundAt, { maxAniso, onGround });
-  if (terrainMat && sat) addGroundDetail(terrainMat, ground.detail); // 위성사진 땅에 고운 무늬
+  const ground = buildRoads(scene, data, groundAt, { maxAniso, onGround, chunkAt });
+  addGroundDetail(terrainMat, ground.detail); // 땅에 가까이에서만 보이는 고운 무늬
   if (!sat) { streams.receiveShadow = true; scene.add(streams); } // 물길 (위성사진 맵은 사진에 있음)
 
   // ---------- 건물 (위성사진 맵: 실제 건물 + 용도별 벽 + 위성사진 옥상) ----------
   function buildStyled() {
     const fac = makeFacades(maxAniso);
     const bucket = () => ({ pos: [], nor: [], uv: [], col: [], idx: [] });
-    const walls = [0, 1, 2, 3, 4, 5].map(bucket), shopG = bucket();
-    const roofPos = [], roofUv = [], roofIdx = [];
-    const c = new THREE.Color();
+    // 칸마다 벽 8가지 + 상가 1층 + 평지붕 + 경사지붕 그릇
+    const sets = new Map();
+    function setFor(ch) {
+      let st = sets.get(ch);
+      if (!st) { st = { walls: [0, 1, 2, 3, 4, 5, 6, 7].map(bucket), shopG: bucket(), roof: bucket(), pitched: bucket() }; sets.set(ch, st); }
+      return st;
+    }
+    let walls, shopG, roof, pitched; // 지금 건물이 속한 칸의 그릇
+    const c = new THREE.Color(), rcCol = new THREE.Color();
     const r = rng(11);
     const SHOP_H = 3.6; // 상가 1층 높이
+    // 지붕 색: 0 회색 콘크리트, 1 진회색, 2 초록 방수, 3 공장 철판, 4 붉은 기와, 5 검은 기와, 6 파란 지붕, 7 갈색 기와
+    const ROOF_COLORS = ['#9a9b9c', '#727579', '#5a9468', '#93a0ab', '#a8603f', '#4d535c', '#41709e', '#86624a'];
     function quad(bk, ax, az, bx, bz, y0, y1, u0, u1, v0, v1, nx, nz) {
       const s = bk.pos.length / 3;
       bk.pos.push(ax, y0, az, bx, y0, bz, bx, y1, bz, ax, y1, az);
@@ -287,15 +334,72 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
       bk.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
       bk.idx.push(s, s + 3, s + 2, s, s + 2, s + 1);
     }
+    // 경사지붕 한 면: 처마 선(a→b)에서 위로 올라가는 다각형. 무늬는 처마 방향 = u, 비탈 위쪽 = v
+    const _n = new THREE.Vector3(), _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+    function roofFace(pts, ax, az, bx, bz) {
+      const ex = bx - ax, ez = bz - az, el = Math.hypot(ex, ez) || 1;
+      _e1.set(pts[1][0] - pts[0][0], pts[1][1] - pts[0][1], pts[1][2] - pts[0][2]);
+      _e2.set(pts[2][0] - pts[0][0], pts[2][1] - pts[0][1], pts[2][2] - pts[0][2]);
+      _n.crossVectors(_e2, _e1).normalize();
+      if (_n.y < 0) _n.negate();
+      const s = pitched.pos.length / 3;
+      for (const [x, y, z] of pts) {
+        pitched.pos.push(x, y, z);
+        pitched.nor.push(_n.x, _n.y, _n.z);
+        pitched.col.push(rcCol.r, rcCol.g, rcCol.b);
+        const along = ((x - ax) * ex + (z - az) * ez) / el;
+        const up = Math.abs((x - ax) * -ez + (z - az) * ex) / el; // 처마에서 떨어진 거리
+        pitched.uv.push(along / 2, up / 1.2);
+      }
+      for (let k = 1; k + 1 < pts.length; k++) pitched.idx.push(s, s + k, s + k + 1);
+    }
+    function hipRoof(p, eave) {
+      // 네모 건물: 처마를 조금 내고, 긴 쪽 방향으로 용마루
+      const P = [];
+      const cx = (p[0] + p[2] + p[4] + p[6]) / 4, cz = (p[1] + p[3] + p[5] + p[7]) / 4;
+      for (let k = 0; k < 4; k++) {
+        const x = p[k * 2], z = p[k * 2 + 1], dx = x - cx, dz = z - cz, l = Math.hypot(dx, dz) || 1;
+        P.push([x + dx / l * 0.7, z + dz / l * 0.7]);
+      }
+      const len = (a, b) => Math.hypot(P[b][0] - P[a][0], P[b][1] - P[a][1]);
+      const ab = len(0, 1), bc = len(1, 2);
+      const long = ab >= bc;
+      const L = (long ? ab : bc) / 2, Wd = (long ? bc : ab) / 2;
+      const ux = long ? (P[1][0] - P[0][0]) / ab : (P[2][0] - P[1][0]) / bc;
+      const uz = long ? (P[1][1] - P[0][1]) / ab : (P[2][1] - P[1][1]) / bc;
+      const rl = Math.max(0, L - Wd);
+      const ridgeY = eave + Wd * 0.62;
+      const R1 = [cx - ux * rl, ridgeY, cz - uz * rl], R2 = [cx + ux * rl, ridgeY, cz + uz * rl];
+      const Y = (q) => [q[0], eave, q[1]];
+      const A = Y(P[0]), B = Y(P[1]), C = Y(P[2]), D = Y(P[3]);
+      if (long) {
+        roofFace([A, B, R2, R1], A[0], A[2], B[0], B[2]);
+        roofFace([B, C, R2], B[0], B[2], C[0], C[2]);
+        roofFace([C, D, R1, R2], C[0], C[2], D[0], D[2]);
+        roofFace([D, A, R1], D[0], D[2], A[0], A[2]);
+      } else {
+        roofFace([A, B, R1], A[0], A[2], B[0], B[2]);
+        roofFace([B, C, R2, R1], B[0], B[2], C[0], C[2]);
+        roofFace([C, D, R2], C[0], C[2], D[0], D[2]);
+        roofFace([D, A, R1, R2], D[0], D[2], A[0], A[2]);
+      }
+    }
     for (const b of data.buildings) {
       const p = b.p, n = p.length / 2, top = b.t, base = b.b;
+      { // 건물 가운데가 속한 칸
+        let cx = 0, cz = 0;
+        for (let k = 0; k < n; k++) { cx += p[k * 2]; cz += p[k * 2 + 1]; }
+        ({ walls, shopG, roof, pitched } = setFor(chunkAt(cx / n, cz / n)));
+      }
       const style = b.s === undefined ? 0 : b.s;
-      const tints = TINTS[style];
+      const tints = TINTS[style] || TINTS[0];
       c.set(tints[Math.floor(r() * tints.length)]).multiplyScalar(0.88 + r() * 0.14);
       // 1층은 건물 밑 가장 높은 땅에서 시작 (비탈 아래쪽은 반지하처럼 보임)
       let g0 = -Infinity;
       for (let k = 0; k < n; k++) g0 = Math.max(g0, groundAt(p[k * 2], p[k * 2 + 1]));
-      const shopTop = style === 3 && top - g0 > SHOP_H + 1 ? g0 + SHOP_H : null;
+      const onTop = base > g0; // 다른 건물 위에 올라간 부분 (타워)
+      if (onTop) g0 = base;
+      const shopTop = style === 3 && !onTop && top - g0 > SHOP_H + 1 ? g0 + SHOP_H : null;
       let u = Math.floor(r() * 4) * BAY; // 이웃 건물과 창문 줄이 똑같이 맞지 않게
       for (let k = 0; k < n; k++) {
         const ax = p[k * 2], az = p[k * 2 + 1];
@@ -307,44 +411,96 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
           quad(shopG, ax, az, bx, bz, base, shopTop, u / (BAY * 8), (u + len) / (BAY * 8), 1 - (shopTop - base) / SHOP_H, 1, nx, nz);
           quad(walls[3], ax, az, bx, bz, shopTop, top, u / (BAY * 4), (u + len) / (BAY * 4), 0, (top - shopTop) / (FLOOR * 4), nx, nz);
         } else {
-          quad(walls[style], ax, az, bx, bz, base, top, u / (BAY * 4), (u + len) / (BAY * 4), (base - g0) / (FLOOR * 4), (top - g0) / (FLOOR * 4), nx, nz);
+          quad(walls[style] || walls[0], ax, az, bx, bz, base, top, u / (BAY * 4), (u + len) / (BAY * 4), (base - g0) / (FLOOR * 4), (top - g0) / (FLOOR * 4), nx, nz);
         }
         u += len;
       }
-      // 옥상: 위성사진을 그대로 (위에서 보면 진짜 지붕)
+      rcCol.set(ROOF_COLORS[b.rc || 0] || ROOF_COLORS[0]).multiplyScalar(0.9 + r() * 0.15);
+      // 경사지붕 (네모 건물만)
+      if (b.r === 1 && n === 4) { hipRoof(p, top); continue; }
+      // 평지붕: 위성사진 맵은 위성사진, 아니면 지붕 색
       const contour = [];
       for (let k = 0; k < n; k++) contour.push(new THREE.Vector2(p[k * 2], p[k * 2 + 1]));
       const tris = THREE.ShapeUtils.triangulateShape(contour, []);
-      const s = roofPos.length / 3;
+      const s = roof.pos.length / 3;
       for (let k = 0; k < n; k++) {
-        roofPos.push(p[k * 2], top, p[k * 2 + 1]);
-        const [uu, vv] = sat.uvOf(p[k * 2], p[k * 2 + 1]);
-        roofUv.push(uu, vv);
+        roof.pos.push(p[k * 2], top, p[k * 2 + 1]);
+        roof.nor.push(0, 1, 0);
+        roof.col.push(rcCol.r, rcCol.g, rcCol.b);
+        if (sat) { const [uu, vv] = sat.uvOf(p[k * 2], p[k * 2 + 1]); roof.uv.push(uu, vv); }
+        else roof.uv.push(p[k * 2] / 4, p[k * 2 + 1] / 4);
       }
-      for (const t of tris) roofIdx.push(s + t[0], s + t[2], s + t[1]);
+      for (const t of tris) roof.idx.push(s + t[0], s + t[2], s + t[1]);
     }
-    const meshOf = (bk, tex) => {
+    const geoOf = (bk) => {
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(bk.pos, 3));
       geo.setAttribute('normal', new THREE.Float32BufferAttribute(bk.nor, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(bk.uv, 2));
       geo.setAttribute('color', new THREE.Float32BufferAttribute(bk.col, 3));
       geo.setIndex(bk.idx);
-      const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, roughness: 0.85, side: THREE.DoubleSide }));
-      m.castShadow = m.receiveShadow = true;
-      return m;
+      return geo;
     };
-    walls.forEach((bk, i) => { if (bk.idx.length) scene.add(meshOf(bk, fac.walls[i])); });
-    if (shopG.idx.length) scene.add(meshOf(shopG, fac.shop));
-    const roofGeo = new THREE.BufferGeometry();
-    roofGeo.setAttribute('position', new THREE.Float32BufferAttribute(roofPos, 3));
-    roofGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roofUv, 2));
-    roofGeo.setIndex(roofIdx);
-    scene.add(new THREE.Mesh(roofGeo, new THREE.MeshBasicMaterial({ map: satTex, toneMapped: false, side: THREE.DoubleSide })));
+    // 재질은 모든 칸이 같이 씀
+    const wallMats = fac.walls.map((tex, i) => new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, roughness: i === 6 ? 0.3 : 0.85, side: THREE.DoubleSide }));
+    const shopMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: fac.shop, roughness: 0.85, side: THREE.DoubleSide });
+    const roofMat = sat
+      ? new THREE.MeshBasicMaterial({ map: satTex, toneMapped: false, side: THREE.DoubleSide })
+      : new THREE.MeshStandardMaterial({ vertexColors: true, map: noiseTexture(), roughness: 0.9, side: THREE.DoubleSide });
+    const tileMat = new THREE.MeshStandardMaterial({ vertexColors: true, map: roofTileTexture(), roughness: 0.85, side: THREE.DoubleSide });
+    for (const [ch, st] of sets) {
+      const add = (bk, mat) => {
+        if (!bk.idx.length) return;
+        const m = new THREE.Mesh(geoOf(bk), mat);
+        m.receiveShadow = true;
+        ch.group.add(m);
+        ch.casters.push(m);
+      };
+      st.walls.forEach((bk, i) => add(bk, wallMats[i]));
+      add(st.shopG, shopMat);
+      add(st.roof, roofMat);
+      add(st.pitched, tileMat);
+    }
+
+    // ---------- 옥상 물건 (물탱크·옥탑방·기계실) ----------
+    const props = data.props || [];
+    if (props.length) {
+      const kinds = [
+        { geo: new THREE.CylinderGeometry(1.1, 1.1, 1.9, 12).translate(0, 0.95, 0), colors: ['#a9b8c4', '#3f7fbf', '#c9cfd4'] }, // 물탱크
+        { geo: new THREE.BoxGeometry(3.4, 2.6, 3.0).translate(0, 1.3, 0), colors: ['#e8e2d6', '#d9d4c9', '#c9b9a4', '#e4e9ec'] }, // 옥탑방
+        { geo: new THREE.BoxGeometry(5.5, 3.6, 4.5).translate(0, 1.8, 0), colors: ['#9ea3a8', '#b5b8bb', '#8f969c'] },         // 기계실
+      ];
+      const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(1, 1, 1), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+      const propMat = new THREE.MeshStandardMaterial({ roughness: 0.7 });
+      const byChunk = new Map();
+      for (const pp of props) {
+        const ch = chunkAt(pp[0], pp[2]);
+        if (!byChunk.has(ch)) byChunk.set(ch, [[], [], []]);
+        byChunk.get(ch)[pp[3]].push(pp);
+      }
+      for (const [ch, lists] of byChunk) {
+        kinds.forEach((kd, ki) => {
+          const list = lists[ki];
+          if (!list.length) return;
+          const im = new THREE.InstancedMesh(kd.geo, propMat, list.length);
+          list.forEach((pp, k) => {
+            q.setFromAxisAngle(up, -pp[4]);
+            m4.compose(pv.set(pp[0], pp[1], pp[2]), q, sc);
+            im.setMatrixAt(k, m4);
+            im.setColorAt(k, c.set(kd.colors[Math.floor(r() * kd.colors.length)]));
+          });
+          im.computeBoundingSphere();
+          im.receiveShadow = true;
+          ch.group.add(im);
+          ch.casters.push(im);
+        });
+      }
+    }
   }
 
   // ---------- 건물 ----------
-  if (sat) buildStyled();
+  // 용도별 벽 자료(s)가 있는 맵 (위성사진 맵, 가상 도시)
+  if (data.buildings.length && data.buildings[0].s !== undefined) buildStyled();
   else {
     const wallPos = [], wallNor = [], wallUv = [], wallCol = [], wallIdx = [];
     const roofPos = [], roofCol = [], roofIdx = [];
@@ -402,27 +558,44 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
   }
 
   // ---------- 나무 (숲은 둥근 활엽수 위주, 가끔 소나무) ----------
+  // 칸마다 따로 묶어서 화면 밖·먼 칸은 안 그림. 잎은 삼각형 20개짜리 단순한 공 모양
   {
     const tr = data.trees, count = tr.length / 3;
-    const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 1, 6); trunkGeo.translate(0, 0.5, 0);
-    const leafGeo = new THREE.IcosahedronGeometry(1, 1); leafGeo.translate(0, 0.5, 0);
-    const trunks = new THREE.InstancedMesh(trunkGeo, new THREE.MeshStandardMaterial({ color: '#5a4030', roughness: 1 }), count);
-    const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true }), count);
+    const trunkGeo = new THREE.CylinderGeometry(0.2, 0.3, 1, 5); trunkGeo.translate(0, 0.5, 0);
+    // 가까운 나무는 둥글게(삼각형 80개), 먼 나무는 단순하게(20개) — update에서 바꿔 끼움
+    const leafGeo = new THREE.IcosahedronGeometry(1, 0); leafGeo.translate(0, 0.5, 0);
+    leafHi = new THREE.IcosahedronGeometry(1, 1); leafHi.translate(0, 0.5, 0);
+    leafLo = leafGeo;
+    const trunkMat = new THREE.MeshStandardMaterial({ color: '#5a4030', roughness: 1 });
+    const leafMat = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
+    const byChunk = new Map();
+    for (let k = 0; k < count; k++) {
+      const ch = chunkAt(tr[k * 3], tr[k * 3 + 1]);
+      if (!byChunk.has(ch)) byChunk.set(ch, []);
+      byChunk.get(ch).push(k);
+    }
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3(), col = new THREE.Color();
     const r = rng(21), up = new THREE.Vector3(0, 1, 0);
-    for (let k = 0; k < count; k++) {
-      const x = tr[k * 3], z = tr[k * 3 + 1], h = tr[k * 3 + 2];
-      const g = groundAt(x, z) - 0.3;
-      q.setFromAxisAngle(up, r() * 6.28);
-      m.compose(p.set(x, g, z), q, s.set(1, h * 0.35, 1));
-      trunks.setMatrixAt(k, m);
-      const rad = h * (0.3 + r() * 0.12);
-      m.compose(p.set(x, g + h * 0.28, z), q, s.set(rad, h * 0.75, rad));
-      leaves.setMatrixAt(k, m);
-      leaves.setColorAt(k, col.setHSL(0.24 + r() * 0.08, 0.35 + r() * 0.2, 0.2 + r() * 0.1));
+    for (const [ch, list] of byChunk) {
+      const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, list.length);
+      const leaves = new THREE.InstancedMesh(leafGeo, leafMat, list.length);
+      list.forEach((k, n) => {
+        const x = tr[k * 3], z = tr[k * 3 + 1], h = tr[k * 3 + 2];
+        const g = groundAt(x, z) - 0.3;
+        q.setFromAxisAngle(up, r() * 6.28);
+        m.compose(p.set(x, g, z), q, s.set(1, h * 0.35, 1));
+        trunks.setMatrixAt(n, m);
+        const rad = h * (0.3 + r() * 0.12);
+        m.compose(p.set(x, g + h * 0.28, z), q, s.set(rad, h * 0.75, rad));
+        leaves.setMatrixAt(n, m);
+        leaves.setColorAt(n, col.setHSL(0.24 + r() * 0.08, 0.35 + r() * 0.2, 0.2 + r() * 0.1));
+      });
+      trunks.computeBoundingSphere(); leaves.computeBoundingSphere();
+      leaves.receiveShadow = true;
+      ch.trees.add(trunks, leaves);
+      ch.leaves = leaves;
+      ch.casters.push(leaves);
     }
-    leaves.castShadow = true; leaves.receiveShadow = true;
-    scene.add(trunks, leaves);
   }
 
   // ---------- 이착륙장 (출발점) ----------
@@ -505,12 +678,14 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
     }
     return ins;
   }
+  // 겹친 건물(저층 상가 위 타워 등)이 있으면 가장 높은 것
   function buildingAt(x, z) {
+    let best = null;
     for (const idx of bgrid.get(Math.floor(x / BG) + ',' + Math.floor(z / BG)) || []) {
       const b = blds[idx];
-      if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && inside(x, z, b.p)) return b;
+      if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1 && (!best || b.top > best.top) && inside(x, z, b.p)) best = b;
     }
-    return null;
+    return best;
   }
   // 드론이 옥상보다 높이 있을 때만 옥상을 바닥으로 침 (옆에서 날아들면 옥상으로 순간이동하지 않게)
   let probeY = Infinity;
@@ -532,6 +707,8 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
 
   // 위성사진 맵: 땅이 빛 계산을 안 해서 진짜 그림자가 안 생김 → 드론 밑에 동그란 그림자를 깔아 줌
   let blob = null;
+  let chunkTick = -1;
+  const TREE_FAR = 700;
   if (sat) {
     const cv = document.createElement('canvas');
     cv.width = cv.height = 64;
@@ -555,17 +732,31 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
     collide,
     drawMap,
     mapRange: sat ? 150 : 110,
+    viewFar: V.far,
     attribution: data.attribution,
     name: data.name,
     follow: env.follow,
     update: (cam, dronePos) => {
       probeY = dronePos.y;
+      // 10장면에 한 번: 카메라에서 먼 칸은 숨기고, 드론 근처 칸만 그림자를 만듦
+      if ((chunkTick = (chunkTick + 1) % 10) === 0) {
+        const far = (V.fogFar || (sat ? 1400 : 950)) + 200;
+        for (const ch of chunks.values()) {
+          const dc = Math.hypot(ch.cx - cam.position.x, ch.cz - cam.position.z) - CH * 0.71;
+          ch.group.visible = dc < far;
+          ch.trees.visible = dc < TREE_FAR; // 나무는 작아서 멀면 안 보임 → 안 그림
+          if (ch.leaves) ch.leaves.geometry = dc < 250 ? leafHi : leafLo;
+          const dd = Math.hypot(ch.cx - dronePos.x, ch.cz - dronePos.z) - CH * 0.71;
+          const cast = dd < 120;
+          for (const m of ch.casters) m.castShadow = cast;
+        }
+      }
       if (!blob) return;
       const gy = floorAt(dronePos.x, dronePos.z);
       const hgt = Math.max(0, dronePos.y - gy);
       blob.visible = hgt < 40;
       blob.position.set(dronePos.x, gy + 0.08, dronePos.z);
-      blob.scale.setScalar(0.9 + hgt * 0.06);
+      blob.scale.setScalar(1.6 + hgt * 0.08);
       blob.material.opacity = Math.max(0, 1 - hgt / 40);
     },
   };
