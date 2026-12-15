@@ -128,6 +128,7 @@ document.addEventListener('pointerup', tryFullscreen, { capture: true });
 
 // ---------- 연결 ----------
 let screenCount = 0;
+let telem = null, telemAt = 0; // PC에서 온 높이·속도
 const net = connect('controller', {
   onOpen: updateConn,
   onClose: () => { screenCount = 0; updateConn(); },
@@ -135,6 +136,7 @@ const net = connect('controller', {
     if (msg.type === 'status') { screenCount = msg.screens; updateConn(); }
     else if (msg.type === 'pong') { state.rtt = Math.round(performance.now() - msg.t); updateConn(); }
     else if (msg.type === 'haptic') buzz(msg.ms || 30);
+    else if (msg.type === 'telemetry') { telem = msg; telemAt = performance.now(); updateConn(); }
     else if (msg.type === 'disarm') { setArm(false); if (msg.reason) toast(msg.reason); }
   },
 });
@@ -143,7 +145,10 @@ function updateConn() {
   dot.classList.toggle('ok', ok);
   if (!net.connected) connText.textContent = '서버 연결 중…';
   else if (!screenCount) connText.textContent = 'PC 화면을 열어주세요';
-  else connText.textContent = `연결됨 · ${state.rtt}ms`;
+  else if (telem && performance.now() - telemAt < 2000) {
+    // 높이 · 속도
+    connText.textContent = `연결됨 · ${state.rtt}ms · 높이 ${telem.alt}m · ${telem.spd}km/h`;
+  } else connText.textContent = `연결됨 · ${state.rtt}ms`;
 }
 setInterval(() => net.send({ type: 'ping', t: performance.now() }), 1000);
 

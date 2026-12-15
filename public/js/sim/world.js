@@ -254,6 +254,11 @@ export function buildWorld(scene, { quality = 1 } = {}) {
 
   return {
     sun, sky, obstacles,
+    // 작은 지도에 그릴 길 (가운데 x,z / 너비 w(x방향) / 길이 d(z방향))
+    roads: [
+      { x: 14, z: -150, w: 4, d: 600 },
+      { x: 0, z: -90, w: 600, d: 4 },
+    ],
     // 그림자가 드론 주변에서 선명하게 보이도록 해를 따라다니게.
     // 단, 그림자 픽셀 한 칸 단위로만 움직여서 그림자 가장자리가 지글거리지 않게 함
     follow(target) {

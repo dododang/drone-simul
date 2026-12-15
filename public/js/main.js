@@ -4,6 +4,7 @@ import { connect } from './connection.js';
 import { Drone } from './sim/physics.js';
 import { buildWorld } from './sim/world.js';
 import { buildDroneModel } from './sim/drone-model.js';
+import { Hud } from './hud.js';
 
 const $ = (id) => document.getElementById(id);
 const speedFx = document.getElementById('speedfx');
@@ -126,6 +127,10 @@ const topArrow = (() => {
 // ---------- 드론 ----------
 const drone = new Drone();
 drone.reset();
+const hud = new Hud({ drone, world });
+let flightTime = 0; // 시동이 켜져 있던 시간 (초)
+let telemT = 0;
+let hudErrorShown = false;
 
 // ---------- 입력 ----------
 // 휴대폰에서 온 마지막 신호
@@ -266,6 +271,8 @@ function applyArm(inp) {
 
 function resetDrone() {
   drone.reset();
+  camYaw = null;
+  flightTime = 0;
   wasArmed = false;
   net.send({ type: 'disarm', reason: '처음 자리로 돌아왔어요' });
   camSmooth.ready = false;
@@ -327,9 +334,34 @@ function placeAt(offset, dt, rate) {
 const fwdOf = (h, out) => out.set(-Math.sin(h), 0, -Math.cos(h));
 const rightOf = (h, out) => out.set(Math.cos(h), 0, -Math.sin(h));
 
+// ---------- 카메라가 따라갈 드론 방향 ----------
+// 드론 앞쪽만 보고 방향을 정하면, 앞뒤로 한 바퀴 구를 때 중간에 앞쪽이 뒤집혀서
+// 카메라가 반 바퀴 휙 돌아가 버림. 그래서 방향을 두 가지로 구해서(앞쪽 기준 / 오른쪽 기준)
+// 직전 방향과 이어지는 쪽을 고름 → 구르기(앞뒤·옆)는 무시하고 실제로 돌린 방향만 따라감
+let camYaw = null;
+const _fv = new THREE.Vector3(), _rv = new THREE.Vector3();
+function stableYaw() {
+  _fv.set(0, 0, -1).applyQuaternion(drone.quat);
+  _rv.set(1, 0, 0).applyQuaternion(drone.quat);
+  const cands = [];
+  // 앞쪽이 거의 수직이 아닐 때만 믿을 수 있음 (옆으로 구를 때 쓸모 있음)
+  if (Math.abs(_fv.y) < 0.95) cands.push(Math.atan2(-_fv.x, -_fv.z));
+  // 오른쪽이 거의 수직이 아닐 때만 믿을 수 있음 (앞뒤로 구를 때 쓸모 있음)
+  if (Math.abs(_rv.y) < 0.95) cands.push(Math.atan2(-_rv.z, _rv.x));
+  if (camYaw === null) { camYaw = cands.length ? cands[0] : 0; return camYaw; }
+  let best = null, bestD = Infinity;
+  for (const c of cands) {
+    const d = Math.abs(Math.atan2(Math.sin(c - camYaw), Math.cos(c - camYaw)));
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  // 둘 다 크게 어긋나면(구르는 중 잠깐) 이전 방향 유지
+  if (best !== null && bestD < 1.2) camYaw = best;
+  return camYaw;
+}
+
 function updateCamera(dt, mode) {
   const cam = CAMS[camIndex].id;
-  const h = drone.heading();
+  const h = stableYaw(); // 구르기는 무시한 드론 방향
   const k = speedK();
   camera.up.copy(UP);
 
@@ -398,18 +430,14 @@ function updateCamera(dt, mode) {
 }
 
 // ---------- 화면 정보 ----------
-let hudT = 0;
+let hudT = 1; // 처음 한 번은 바로 그리기
 function updateHud(inp) {
   $('mode').textContent = (MODE_NAMES[inp.mode] || inp.mode) + (inp.hold && inp.mode !== 'althold' ? ' · 높이 고정' : '');
   const armEl = $('arm');
   armEl.textContent = drone.armed ? '시동 켜짐' : '시동 꺼짐';
   armEl.className = 'chip ' + (drone.armed ? 'armed' : 'off');
-  $('altv').textContent = (drone.pos.y - drone.p.footHeight).toFixed(1) + ' m';
-  $('spd').textContent = Math.round(Math.hypot(drone.vel.x, drone.vel.z) * 3.6) + ' km/h';
-  const vs = drone.vel.y;
-  $('vs').textContent = (vs >= 0 ? '+' : '') + vs.toFixed(1) + ' m/s';
-  $('dist').textContent = Math.round(Math.hypot(drone.pos.x, drone.pos.z)) + ' m';
-  $('cam').textContent = CAMS[camIndex].name;
+  // 도움말은 시동이 꺼져 있을 때만
+  $('help').classList.toggle('hide', drone.armed);
 }
 
 function drawStick(c, x, y) {
@@ -449,7 +477,8 @@ if (params.has('sim')) {
 // ---------- 매 프레임 ----------
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min((now - last) / 1000, 0.1);
+  // 첫 장면에서 시간이 거꾸로(음수) 잡히는 경우가 있어서 0 아래로는 안 내려가게
+  const dt = Math.max(0, Math.min((now - last) / 1000, 0.1));
   last = now;
   demoT += dt;
 
@@ -457,6 +486,13 @@ function frame(now) {
   applyArm(inp);
   drone.update(dt, inp);
   handleEvents();
+  if (drone.armed) flightTime += dt;
+  // 휴대폰 조종기 위쪽에 높이·속도를 보여주도록 0.5초마다 보냄
+  telemT += dt;
+  if (telemT > 0.5) {
+    telemT = 0;
+    net.send({ type: 'telemetry', alt: +(drone.pos.y - drone.p.footHeight).toFixed(1), spd: Math.round(Math.hypot(drone.vel.x, drone.vel.z) * 3.6) });
+  }
 
   model.root.position.copy(drone.pos);
   model.root.quaternion.copy(drone.quat);
@@ -469,12 +505,15 @@ function frame(now) {
   speedFx.style.opacity = (THREE.MathUtils.smoothstep(drone.vel.length(), 18, 21) * streaks.fade * 0.9).toFixed(3);
   if (topArrow.visible) {
     topArrow.position.copy(drone.pos); topArrow.position.y += 0.4;
-    topArrow.rotation.y = drone.heading();
+    topArrow.rotation.y = camYaw ?? drone.heading();
   }
 
   updateCamera(dt, inp.mode);
   world.follow(drone.pos);
   renderer.render(scene, camera);
+  // 비행 정보 화면에서 오류가 나도 비행은 멈추지 않게
+  try { hud.update(dt, { inp, camName: CAMS[camIndex].name, flightTime }); }
+  catch (err) { if (!hudErrorShown) { hudErrorShown = true; console.error('비행 정보 화면 오류', err); } }
 
   hudT += dt;
   if (hudT > 0.1) {
