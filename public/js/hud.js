@@ -54,10 +54,11 @@ export class Hud {
   updateText(inp, camName, flightTime) {
     const d = this.drone;
     $('spd').textContent = Math.round(Math.hypot(d.vel.x, d.vel.z) * 3.6);
-    $('altv').textContent = (d.pos.y - d.p.footHeight).toFixed(1);
+    // 높이는 출발점(이착륙장) 기준 (실제 드론 앱처럼)
+    $('altv').textContent = (d.pos.y - d.p.footHeight - d.spawn.y).toFixed(1);
     const vs = d.vel.y;
     $('vs').textContent = (Math.abs(vs) < 0.05 ? '0.0' : (vs > 0 ? '▲ ' : '▼ ') + Math.abs(vs).toFixed(1)) + ' m/s';
-    $('dist').textContent = Math.round(Math.hypot(d.pos.x, d.pos.z)) + ' m';
+    $('dist').textContent = Math.round(Math.hypot(d.pos.x - d.spawn.x, d.pos.z - d.spawn.z)) + ' m';
     $('ftime').textContent = fmtTime(flightTime);
     $('cam').textContent = camName;
 
@@ -92,9 +93,9 @@ export class Hud {
       }
     }
     // 집(출발점) 방향
-    const dist = Math.hypot(d.pos.x, d.pos.z);
+    const dist = Math.hypot(d.pos.x - d.spawn.x, d.pos.z - d.spawn.z);
     if (dist > 3) {
-      const rel = angDiff(bearingTo(d.pos.x, d.pos.z, 0, 0), hd);
+      const rel = angDiff(bearingTo(d.pos.x, d.pos.z, d.spawn.x, d.spawn.z), hd);
       const outside = Math.abs(rel) > span / 2 - 4;
       const x = cx + Math.max(-span / 2 + 4, Math.min(span / 2 - 4, rel)) * pxPerDeg;
       g.fillStyle = '#ffb020';
@@ -175,7 +176,7 @@ export class Hud {
     if (hidden) return;
     const d = this.drone, hd = d.heading();
     const cx = w / 2, cy = h / 2, R = Math.min(w, h) / 2 - 1;
-    const range = 70;                        // 지도 반지름 = 70m
+    const range = this.world.mapRange || 70; // 지도 반지름 (m)
     const s = R / range;
     g.clearRect(0, 0, w, h);
     g.save();
@@ -184,7 +185,9 @@ export class Hud {
     g.fillRect(0, 0, w, h);
     // 세상 좌표로 그리기: 화면 = 가운데 + 배율 × 회전 × (점 - 드론)
     g.translate(cx, cy); g.scale(s, s); g.rotate(hd); g.translate(-d.pos.x, -d.pos.z);
-    // 길
+    // 도시 맵은 맵이 직접 그림 (건물 모양·도로·공원)
+    if (this.world.drawMap) this.world.drawMap(g, d.pos.x, d.pos.z, range * 1.5);
+    // 잔디밭 맵: 길
     g.fillStyle = 'rgba(200, 190, 170, 0.75)';
     for (const r of this.world.roads) g.fillRect(r.x - r.w / 2, r.z - r.d / 2, r.w, r.d);
     // 건물·나무 (가까운 것만)
@@ -202,11 +205,11 @@ export class Hud {
     }
     // 이착륙장(집)
     g.fillStyle = '#ffb020';
-    g.beginPath(); g.arc(0, 0, 3, 0, Math.PI * 2); g.fill();
+    g.beginPath(); g.arc(d.spawn.x, d.spawn.z, 3, 0, Math.PI * 2); g.fill();
     g.restore();
 
     // 집이 지도 밖이면 가장자리에 방향 표시, 안이면 H 글자
-    const dx = -d.pos.x, dz = -d.pos.z;
+    const dx = d.spawn.x - d.pos.x, dz = d.spawn.z - d.pos.z;
     const sx = dx * Math.cos(hd) - dz * Math.sin(hd), sy = dx * Math.sin(hd) + dz * Math.cos(hd);
     const dist = Math.hypot(sx, sy);
     g.font = `700 11px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'middle';

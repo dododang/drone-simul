@@ -23,7 +23,26 @@ const MIME = {
   '.mp3': 'audio/mpeg',
   '.ogg': 'audio/ogg',
   '.glb': 'model/gltf-binary',
+  '.wasm': 'application/wasm',
 };
+
+// node_modules 안에서 화면으로 보내줄 수 있는 폴더
+const VENDOR = [
+  ['/vendor/three/addons/', path.join(__dirname, 'node_modules', 'three', 'examples', 'jsm')],
+  ['/vendor/3d-tiles-renderer/', path.join(__dirname, 'node_modules', '3d-tiles-renderer', 'build')],
+];
+
+// API 열쇠: .env 파일에서 읽음 (바꾸면 서버를 다시 켤 필요 없이 바로 반영)
+//   GOOGLE_MAPS_KEY = 구글 실사 3D,  VWORLD_KEY = 브이월드
+function envKey(name) {
+  if (process.env[name]) return process.env[name].trim();
+  try {
+    const text = fs.readFileSync(path.join(__dirname, '.env'), 'utf8');
+    const m = text.match(new RegExp('^\\s*' + name + '\\s*=\\s*["\']?([^"\'\\s]+)', 'm'));
+    return m ? m[1] : '';
+  } catch { return ''; }
+}
+const googleKey = () => envKey('GOOGLE_MAPS_KEY');
 
 // 같은 와이파이에서 휴대폰이 접속할 수 있는 PC 주소 찾기
 function lanAddresses() {
@@ -64,13 +83,65 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 구글 실사 3D 맵 열쇠 (.env 파일에 GOOGLE_MAPS_KEY=... 로 넣어 둠)
+  if (url.pathname === '/api/config') {
+    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+    res.end(JSON.stringify({ googleKey: googleKey(), vworldKey: envKey('VWORLD_KEY') }));
+    return;
+  }
+
+  // 브이월드 3D 지도 시작 스크립트: 열쇠를 붙여서 대신 받아 줌
+  // (이 스크립트는 document.write로 다른 파일을 불러서, 화면에 처음부터 <script>로 넣어야 함)
+  if (url.pathname === '/api/vworld-init.js') {
+    try {
+      const origin = url.searchParams.get('domain') || `http://localhost:${PORT}`;
+      const r = await fetch(`https://map.vworld.kr/js/webglMapInit.js.do?version=3.0&apiKey=${encodeURIComponent(envKey('VWORLD_KEY'))}&domain=${encodeURIComponent(origin)}`);
+      res.writeHead(r.ok ? 200 : 502, { 'Content-Type': MIME['.js'], 'Cache-Control': 'no-store' });
+      res.end(await r.text());
+    } catch (e) {
+      res.writeHead(502, { 'Content-Type': MIME['.js'] });
+      res.end(`console.error(${JSON.stringify('브이월드 스크립트를 못 받았어요: ' + e.message)})`);
+    }
+    return;
+  }
+
+  // 브이월드 위성사진 조각: 열쇠를 붙여 대신 받아서 바로 넘겨줌 (저장하지 않음)
+  // /api/vworld-sat/{z}/{y}/{x}
+  const sat = url.pathname.match(/^\/api\/vworld-sat\/(\d+)\/(\d+)\/(\d+)$/);
+  if (sat) {
+    const [, z, y, x] = sat;
+    try {
+      const r = await fetch(`https://api.vworld.kr/req/wmts/1.0.0/${encodeURIComponent(envKey('VWORLD_KEY'))}/Satellite/${z}/${y}/${x}.jpeg`,
+        { headers: { Referer: `http://localhost:${PORT}/` } });
+      const type = r.headers.get('content-type') || '';
+      if (!r.ok || !type.startsWith('image/')) {
+        res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('위성사진을 못 받았어요 ' + r.status + ' ' + (type.startsWith('image/') ? '' : (await r.text()).slice(0, 200)));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store' });
+      res.end(Buffer.from(await r.arrayBuffer()));
+    } catch (e) {
+      res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('위성사진을 못 받았어요: ' + e.message);
+    }
+    return;
+  }
+
   let filePath = decodeURIComponent(url.pathname);
   if (filePath === '/') filePath = '/index.html';
-  // 3D 그리기 도구(three.js)는 node_modules에서 바로 보내줌 (인터넷 없어도 동작)
-  const full = filePath === '/vendor/three.module.js'
-    ? path.join(__dirname, 'node_modules', 'three', 'build', 'three.module.min.js')
-    : path.normalize(path.join(PUBLIC_DIR, filePath));
-  if (!full.startsWith(PUBLIC_DIR) && !full.endsWith('three.module.min.js')) {
+  // 3D 그리기 도구(three.js 등)는 node_modules에서 바로 보내줌
+  let full, base = PUBLIC_DIR;
+  const vendor = VENDOR.find(([prefix]) => filePath.startsWith(prefix));
+  if (filePath === '/vendor/three.module.js') {
+    full = base = path.join(__dirname, 'node_modules', 'three', 'build', 'three.module.min.js');
+  } else if (vendor) {
+    base = vendor[1];
+    full = path.normalize(path.join(base, filePath.slice(vendor[0].length)));
+  } else {
+    full = path.normalize(path.join(PUBLIC_DIR, filePath));
+  }
+  if (!full.startsWith(base)) {
     res.writeHead(403);
     res.end();
     return;

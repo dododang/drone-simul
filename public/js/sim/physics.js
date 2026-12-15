@@ -67,6 +67,7 @@ export class Drone {
     this.events = [];                 // 화면 쪽에 알려줄 일 (착지 충격 등)
     this.spawn = new Vector3(0, 0, 0);
     this.spawnHeading = 0;
+    this.groundAt = () => 0;          // 땅 높이 (도시 맵은 언덕이 있음)
     this.reset();
   }
 
@@ -88,7 +89,7 @@ export class Drone {
 
   reset(pos = this.spawn, heading = this.spawnHeading) {
     this.pos.copy(pos);
-    this.pos.y = Math.max(this.pos.y, this.p.footHeight);
+    this.pos.y = Math.max(this.pos.y, this.groundAt(this.pos.x, this.pos.z) + this.p.footHeight);
     this.vel.set(0, 0, 0);
     this.omega.set(0, 0, 0);
     this.quat.setFromAxisAngle(AY, heading);
@@ -246,7 +247,7 @@ export class Drone {
     this.quat.multiply(_qa).normalize();
 
     // ----- 땅 -----
-    const floor = P.footHeight;
+    const floor = this.groundAt(this.pos.x, this.pos.z) + P.footHeight;
     if (this.pos.y <= floor) {
       if (!this.onGround && this.vel.y < -0.5) {
         this.lastImpact = -this.vel.y;

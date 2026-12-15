@@ -136,7 +136,7 @@ const net = connect('controller', {
     if (msg.type === 'status') { screenCount = msg.screens; updateConn(); }
     else if (msg.type === 'pong') { state.rtt = Math.round(performance.now() - msg.t); updateConn(); }
     else if (msg.type === 'haptic') buzz(msg.ms || 30);
-    else if (msg.type === 'telemetry') { telem = msg; telemAt = performance.now(); updateConn(); }
+    else if (msg.type === 'telemetry') { telem = msg; telemAt = performance.now(); if (msg.map) currentMap = msg.map; updateConn(); }
     else if (msg.type === 'disarm') { setArm(false); if (msg.reason) toast(msg.reason); }
   },
 });
@@ -145,7 +145,9 @@ function updateConn() {
   dot.classList.toggle('ok', ok);
   if (!net.connected) connText.textContent = '서버 연결 중…';
   else if (!screenCount) connText.textContent = 'PC 화면을 열어주세요';
-  else if (telem && performance.now() - telemAt < 2000) {
+  else if (telem && telem.loading && performance.now() - telemAt < 2000) {
+    connText.textContent = `PC에서 ${MAP_NAMES[telem.map] || ''} 맵 여는 중…`;
+  } else if (telem && performance.now() - telemAt < 2000) {
     // 높이 · 속도
     connText.textContent = `연결됨 · ${state.rtt}ms · 높이 ${telem.alt}m · ${telem.spd}km/h`;
   } else connText.textContent = `연결됨 · ${state.rtt}ms`;
@@ -283,6 +285,25 @@ document.getElementById('reload').addEventListener('tap', () => {
   }
   location.reload();
 });
+// ---------- 맵 고르기 ----------
+const MAP_NAMES = { field: '잔디밭', smu: '상명대 주변', smusat: '상명대 (위성)', smuvw: '상명대 (실사)', tokyo: '도쿄', nyc: '뉴욕', sf: '샌프란시스코' };
+let currentMap = null; // PC가 알려준 지금 맵
+const mapSheet = document.getElementById('mapSheet');
+document.getElementById('mapBtn').addEventListener('tap', () => {
+  mapSheet.querySelectorAll('[data-map]').forEach((b) => b.classList.toggle('sel', b.dataset.map === currentMap));
+  openSheet(mapSheet);
+  buzz(10);
+});
+mapSheet.querySelectorAll('[data-map]').forEach((b) => b.addEventListener('tap', () => {
+  closeSheet(mapSheet);
+  if (b.dataset.map === currentMap) return;
+  setArm(false); // 맵이 바뀌면 처음 자리에서 다시 시작하니까 시동은 끔
+  setThr(throttleSprings() ? 0 : -1);
+  net.send({ type: 'button', name: 'map', value: b.dataset.map });
+  toast(MAP_NAMES[b.dataset.map] + ' 맵을 여는 중…', 2500);
+  buzz(15);
+}));
+
 document.getElementById('camera').addEventListener('tap', () => {
   net.send({ type: 'button', name: 'camera' });
   buzz(10);

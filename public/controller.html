@@ -130,6 +130,7 @@
     <div class="conn"><span class="dot" id="dot"></span><span id="connText">연결 중…</span></div>
     <button id="stickBtn">모드 2</button>
     <button id="flight">촬영 모드</button>
+    <button id="mapBtn">맵</button>
     <button id="camera">시점</button>
     <button id="reload">새로고침</button>
   </div>
@@ -171,6 +172,49 @@
               <div class="lr">◀ ▶ 좌우 이동 (에일러론)</div></div>
           </div>
           <div class="d">앞뒤 움직임과 높이가 서로 다른 손에 나뉘어 있어요. <b>오른손이 높이와 좌우</b>, <b>왼손이 앞뒤와 방향</b>을 맡아요. 일본 등에서 많이 쓰고, 이 방식으로 배웠다면 이걸 고르세요.</div>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 맵 고르기 -->
+  <div class="sheet" id="mapSheet">
+    <div class="box">
+      <div class="head"><h2>맵 고르기</h2><button class="close" data-close>닫기</button></div>
+      <p class="sub">고르면 PC 화면이 그 맵으로 다시 열려요. 시동은 자동으로 꺼져요.</p>
+      <div class="cards two">
+        <button class="card" data-map="field">
+          <div class="t">잔디밭</div>
+          <div class="d">넓은 잔디밭과 숲, 작은 마을. <b>처음 연습하기 좋아요.</b></div>
+        </button>
+        <button class="card" data-map="smu">
+          <div class="t">상명대 주변 <span class="badge">실제 지도</span></div>
+          <div class="d">상명대 운동장에서 출발해요. 실제 지도(OpenStreetMap)의 건물·도로 배치와 <b>실제 언덕 높이</b>로 만든 홍지동 일대예요. 빈 주택가는 빌라로 채웠어요.</div>
+        </button>
+      </div>
+      <div class="cards two" style="margin-top:10px">
+        <button class="card" data-map="smusat">
+          <div class="t">상명대 <span class="badge">위성</span></div>
+          <div class="d">실제 건물 모양·층수(국토교통부 자료)에 <b>진짜 위성사진</b>을 입힌 상명대예요. 테니스장에서 출발해요. 부드럽게 움직여요.</div>
+        </button>
+        <button class="card" data-map="smuvw">
+          <div class="t">상명대 <span class="badge">실사</span></div>
+          <div class="d">국토교통부 브이월드의 <b>실제 사진으로 만든 3D</b> 상명대 캠퍼스예요. 테니스장에서 출발해요. PC가 인터넷에 연결돼 있어야 해요.</div>
+        </button>
+      </div>
+      <p class="sub" style="margin-top:14px">구글 실사 3D: 진짜 도시를 사진으로 만든 3D 지도예요. <b>PC가 인터넷에 연결돼 있어야</b> 해요.</p>
+      <div class="cards three">
+        <button class="card" data-map="tokyo">
+          <div class="t">도쿄 <span class="badge">실사</span></div>
+          <div class="d">시부야 스크램블 교차로에서 출발해요. 30m 넘게 올라가면 시부야 전체가 보여요.</div>
+        </button>
+        <button class="card" data-map="nyc">
+          <div class="t">뉴욕 <span class="badge">실사</span></div>
+          <div class="d">록펠러 센터 전망대 옥상(약 260m)에서 출발해요. 앞에 엠파이어 스테이트 빌딩이 보여요.</div>
+        </button>
+        <button class="card" data-map="sf">
+          <div class="t">샌프란시스코 <span class="badge">실사</span></div>
+          <div class="d">크리시 필드에서 출발해요. 앞에 금문교가 보여요.</div>
         </button>
       </div>
     </div>

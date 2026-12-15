@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>드론 시뮬레이터</title>
+<script>
+  // 브이월드 실사 맵이면 브이월드 3D 지도 스크립트를 미리 불러옴
+  // (이 스크립트는 document.write로 다른 파일을 불러서, 화면을 읽는 중에 넣어야 함)
+  (function () {
+    var m = new URLSearchParams(location.search).get('map');
+    if (!m) { try { m = localStorage.getItem('map'); } catch (e) { m = null; } }
+    if (m === 'smuvw') document.write('<script src="/api/vworld-init.js"><\/script>');
+  })();
+</script>
 <style>
   :root {
     --bg: #0b0f14;
@@ -19,6 +28,8 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
     font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
   #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+  /* 브이월드 3D 지도 (드론 화면 아래에 깔림) */
+  #vmap { position: fixed; inset: 0; display: none; }
   /* 빠를수록 가장자리가 어두워지는 효과 */
   #speedfx { position: fixed; inset: 0; pointer-events: none; opacity: 0;
     background: radial-gradient(ellipse at center, rgba(0,0,0,0) 52%, rgba(0,0,0,0.55) 100%); }
@@ -52,6 +63,11 @@
   .chip.mode { color: var(--accent); border-color: rgba(61,220,151,.5); }
   .chip.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
   .chip.off { color: var(--dim); }
+  /* FPS: 50 이상 초록, 30 이상 노랑, 그 아래 빨강 */
+  #fps { font-variant-numeric: tabular-nums; }
+  #fps.good { color: var(--accent); }
+  #fps.mid { color: var(--warn); }
+  #fps.bad { color: var(--danger); }
   .grid { display: grid; grid-template-columns: auto auto; gap: 4px 18px; font-size: 13px; }
   .grid .k { color: var(--dim); }
   .grid .v { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
@@ -79,6 +95,40 @@
   #help.hide { opacity: 0; pointer-events: none; }
   #help b { color: var(--text); }
 
+  /* 지도 출처 (OpenStreetMap 쓸 때 꼭 표시) */
+  #attrib { position: fixed; right: 150px; bottom: 6px; font-size: 10px; color: rgba(255,255,255,0.75);
+    text-shadow: 0 1px 2px rgba(0,0,0,0.8); pointer-events: none; }
+
+  /* 맵 여는 중 (화면 전체를 덮음) */
+  #loading { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at center, rgba(16,24,34,0.94), rgba(6,9,13,0.98)); transition: opacity 0.5s; }
+  #loading.done { opacity: 0; pointer-events: none; }
+  #loading .card { width: min(420px, calc(100% - 32px)); text-align: center; }
+  #loading .kicker { font-size: 12px; color: var(--dim); letter-spacing: 0.08em; }
+  #loading h1 { margin: 6px 0 4px; font-size: 26px; }
+  #loading .place { color: var(--dim); font-size: 13px; min-height: 18px; }
+  #loading .spin { width: 44px; height: 44px; margin: 22px auto 18px; border-radius: 50%;
+    border: 3px solid rgba(255,255,255,0.12); border-top-color: var(--accent); animation: spin 0.9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #loading .bar { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); overflow: hidden; }
+  #loading .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.4s; }
+  #loading ol { list-style: none; padding: 0; margin: 16px 0 0; text-align: left; font-size: 13px; }
+  #loading li { display: flex; gap: 8px; align-items: baseline; padding: 4px 0; color: var(--dim); }
+  #loading li::before { content: '○'; width: 14px; flex: none; }
+  #loading li.now { color: var(--text); }
+  #loading li.now::before { content: '●'; color: var(--accent); }
+  #loading li.ok::before { content: '✓'; color: var(--accent); }
+  #loading li .n { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--dim); }
+  #loading .tip { margin-top: 16px; font-size: 12px; color: var(--dim); line-height: 1.6; }
+  #loading .err { margin-top: 16px; padding: 10px 12px; border-radius: 8px; background: rgba(255,77,79,0.12);
+    border: 1px solid rgba(255,77,79,0.4); font-size: 13px; line-height: 1.6; text-align: left; display: none; }
+  #loading .btns { margin-top: 12px; display: none; gap: 8px; justify-content: center; }
+  #loading button { font: inherit; font-size: 13px; padding: 8px 14px; border-radius: 8px; cursor: pointer;
+    background: rgba(255,255,255,0.08); color: var(--text); border: 1px solid var(--line); }
+  #loading.failed .spin { display: none; }
+  #loading.failed .err { display: block; }
+  #loading.failed .btns { display: flex; }
+
   /* 연결 안내 (휴대폰이 아직 안 붙었을 때) */
   #join { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px; width: min(360px, calc(100% - 32px)); text-align: center; }
   #join h2 { margin: 0 0 4px; font-size: 18px; }
@@ -94,12 +144,15 @@
 </style>
 </head>
 <body>
+<div id="vmap"></div>
 <canvas id="view"></canvas>
 <div id="speedfx"></div>
 
 <div class="panel" id="hud">
   <div class="row1"><span class="chip mode" id="mode">촬영 모드</span><span class="chip off" id="arm">시동 꺼짐</span></div>
   <div class="grid">
+    <span class="k">맵</span><span class="v" id="mapname">잔디밭</span>
+    <span class="k">FPS</span><span class="v" id="fps">-</span>
     <span class="k">비행 시간</span><span class="v" id="ftime">0:00</span>
     <span class="k">출발점까지</span><span class="v" id="dist">0 m</span>
     <span class="k">시점</span><span class="v" id="cam">뒤에서 따라가기</span>
@@ -121,6 +174,22 @@
 <div class="panel stickbox" id="stickL"><canvas width="192" height="192"></canvas></div>
 <div class="panel stickbox" id="stickR"><canvas width="192" height="192"></canvas></div>
 <div class="panel" id="help"></div>
+<div id="attrib"></div>
+
+<!-- 맵 여는 중 (처음부터 보이다가 맵이 준비되면 사라짐) -->
+<div id="loading">
+  <div class="card">
+    <div class="kicker">맵 여는 중</div>
+    <h1 id="ldName">&nbsp;</h1>
+    <div class="place" id="ldPlace"></div>
+    <div class="spin"></div>
+    <div class="bar"><i id="ldBar"></i></div>
+    <ol id="ldSteps"></ol>
+    <div class="tip" id="ldTip"></div>
+    <div class="err" id="ldErr"></div>
+    <div class="btns"><button id="ldRetry">다시 시도</button><button id="ldField">잔디밭으로 가기</button></div>
+  </div>
+</div>
 
 <div class="panel" id="join">
   <h2>휴대폰으로 조종기 연결</h2>
@@ -132,7 +201,7 @@
 </div>
 
 <script type="importmap">
-{ "imports": { "three": "/vendor/three.module.js" } }
+{ "imports": { "three": "/vendor/three.module.js", "three/addons/": "/vendor/three/addons/" } }
 </script>
 <script type="module" src="js/main.js"></script>
 </body>

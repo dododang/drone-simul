@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { connect } from './connection.js';
 import { Drone } from './sim/physics.js';
 import { buildWorld } from './sim/world.js';
+import { loadCity } from './sim/world-city.js';
+import { loadGoogleCity, CITIES } from './sim/world-google.js';
+import { loadVworld, VW_MAPS } from './sim/world-vworld.js';
 import { buildDroneModel } from './sim/drone-model.js';
 import { Hud } from './hud.js';
 
@@ -29,7 +32,7 @@ const CAMS = [
 
 // ---------- 3D 기본 ----------
 const canvas = $('view');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' }); // alpha: 브이월드 맵은 아래에 깔린 지도가 비쳐 보여야 함
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -38,7 +41,91 @@ renderer.toneMappingExposure = 1.0;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(70, 1, 0.03, 2000);
-const world = buildWorld(scene);
+// ---------- 맵 고르기 ----------
+// 주소 끝 ?map=smu 또는 휴대폰에서 고른 맵 (마지막으로 고른 맵을 기억)
+const MAPS = { field: '잔디밭', smu: '상명대 주변', smusat: '상명대 (위성)', smuvw: VW_MAPS.smuvw.name, tokyo: CITIES.tokyo.name, nyc: CITIES.nyc.name, sf: CITIES.sf.name };
+function savedMap() { try { return localStorage.getItem('map'); } catch { return null; } }
+const mapId = MAPS[params.get('map')] ? params.get('map') : (MAPS[savedMap()] ? savedMap() : 'field');
+function switchMap(id) {
+  if (!MAPS[id] || id === mapId) return;
+  try { localStorage.setItem('map', id); } catch { /* 무시 */ }
+  const q = new URLSearchParams(location.search);
+  q.set('map', id);
+  location.search = q.toString();
+}
+// ---------- 로딩창 ----------
+// 맵을 여는 동안 화면 전체를 덮고 단계별 진행 상황을 보여줌
+const loading = (() => {
+  const el = $('loading');
+  let items = [];
+  const t0 = performance.now();
+  return {
+    setup(name, place, steps, tip) {
+      $('ldName').textContent = name;
+      $('ldPlace').textContent = place || '';
+      $('ldTip').textContent = tip || '';
+      $('ldSteps').innerHTML = '';
+      items = steps.map((s) => {
+        const li = document.createElement('li');
+        li.innerHTML = `<span></span><span class="n"></span>`;
+        li.firstChild.textContent = s;
+        $('ldSteps').appendChild(li);
+        return li;
+      });
+    },
+    // i번째 단계 진행 중 (앞 단계는 끝남), n = 옆에 보일 숫자
+    step(i, n = '') {
+      items.forEach((li, k) => { li.className = k < i ? 'ok' : k === i ? 'now' : ''; if (k === i) li.lastChild.textContent = n; });
+    },
+    bar(p) { $('ldBar').style.width = Math.round(Math.max(0, Math.min(1, p)) * 100) + '%'; },
+    get seconds() { return Math.round((performance.now() - t0) / 1000); },
+    done() {
+      items.forEach((li) => { li.className = 'ok'; });
+      this.bar(1);
+      el.classList.add('done');
+      setTimeout(() => { el.style.display = 'none'; }, 600);
+    },
+    fail(msg) { el.classList.add('failed'); $('ldErr').textContent = msg; },
+  };
+})();
+$('ldRetry').addEventListener('click', () => location.reload());
+$('ldField').addEventListener('click', () => {
+  if (mapError) loading.done(); // 이미 잔디밭으로 열려 있음
+  else switchMap('field');
+});
+{
+  const g = CITIES[mapId];
+  if (VW_MAPS[mapId]) loading.setup(MAPS[mapId], VW_MAPS[mapId].place, ['브이월드 3D 지도 열기', '지형·건물 받기', '출발 자리 땅 찾기'],
+    '국토교통부 브이월드의 실제 사진으로 만든 3D 지도예요.');
+  else if (g) loading.setup(MAPS[mapId], g.place, ['구글 지도에 연결', '지도 조각 받기', '출발 자리 땅 찾기'],
+    '구글 실사 3D는 비행기에서 찍은 사진으로 만들어서, 30m 넘게 올라가야 제일 진짜 같아요.');
+  else if (mapId === 'field') loading.setup(MAPS[mapId], '', ['3D 세상 만들기']);
+  else if (mapId === 'smusat') loading.setup(MAPS[mapId], '상명대 테니스장', ['맵 파일 받기', '위성사진 받기', '건물 만들기'],
+    '건물 모양·층수는 국토교통부 건물 자료, 땅과 옥상은 브이월드 위성사진이에요.');
+  else loading.setup(MAPS[mapId], '', ['맵 파일 받기', '지형·건물 만들기']);
+  loading.step(0);
+  loading.bar(0.05);
+}
+
+let world;
+let mapError = null; // 맵을 못 불러오면 잔디밭으로 열고 이유를 보여줌
+try {
+  if (mapId === 'field') world = buildWorld(scene);
+  else if (CITIES[mapId]) world = await loadGoogleCity(scene, mapId, { renderer, camera });
+  else if (VW_MAPS[mapId]) world = await loadVworld(scene, mapId, { renderer, camera });
+  else world = await loadCity(scene, mapId, {
+    renderer,
+    // 위성사진 조각을 받는 만큼 로딩창 채우기
+    onProgress: (done, total) => { loading.step(1, `${done}/${total}`); loading.bar(0.1 + 0.8 * done / total); if (done === total) loading.step(2); },
+  });
+} catch (err) {
+  console.error('맵을 불러오지 못했어요', err);
+  mapError = err.message || String(err);
+  world = buildWorld(scene);
+}
+$('mapname').textContent = world.name || (mapError ? MAPS.field : MAPS[mapId]);
+if (world.attribution) $('attrib').textContent = world.attribution;
+if (world.viewFar) { camera.far = world.viewFar; camera.updateProjectionMatrix(); }
 const model = buildDroneModel();
 scene.add(model.root);
 
@@ -126,7 +213,38 @@ const topArrow = (() => {
 
 // ---------- 드론 ----------
 const drone = new Drone();
+drone.groundAt = world.groundAt;                       // 언덕 땅 높이
+drone.spawn.set(world.spawn.x, world.spawn.y, world.spawn.z);
+drone.spawnHeading = world.spawnHeading || 0;
 drone.reset();
+window.__sim = { world, drone, camera }; // 점검용 (브라우저 콘솔에서 볼 수 있게)
+// 구글 실사 맵: 출발 자리의 땅이 받아질 때까지 기다렸다가 그 위에 내려놓음
+if (mapError) {
+  loading.fail('맵을 열지 못했어요. ' + mapError);
+  $('ldField').textContent = '잔디밭에서 계속하기';
+} else if (world.whenReady) {
+  // 진행 상황을 로딩창에 보여줌
+  const tick = setInterval(() => {
+    const p = world.progress();
+    loading.step(p.stage, p.stage === 0 ? loading.seconds + '초' : p.label);
+    loading.bar(p.frac);
+  }, 200);
+  world.whenReady.then((sp) => {
+    clearInterval(tick);
+    drone.spawn.set(sp.x, sp.y, sp.z);
+    drone.reset();
+    camSmooth.ready = false;
+    if (params.has('alt')) { drone.pos.y += Number(params.get('alt')) || 50; drone.onGround = false; }
+    loading.done();
+    notice(world.name, 4000, world.place);
+  }).catch((err) => {
+    clearInterval(tick);
+    console.error(err);
+    loading.fail(err.message);
+  });
+} else {
+  loading.done();
+}
 const hud = new Hud({ drone, world });
 let flightTime = 0; // 시동이 켜져 있던 시간 (초)
 let telemT = 0;
@@ -142,13 +260,15 @@ let camIndex = Math.max(0, CAMS.findIndex((c) => c.id === params.get('cam')));
 
 const kb = { keys: new Set(), thr: -1, mode: 'althold', arm: false, hold: false };
 
-const net = connect('screen', {
+// ?nonet : 시험용 화면은 서버에 안 붙음 (실제 조종 중인 휴대폰 신호가 섞이지 않게)
+const net = params.has('nonet') ? { send() { return false; }, get connected() { return false; }, close() {} } : connect('screen', {
   onMessage(msg) {
     if (msg.type === 'status') { controllers = msg.controllers; updateConn(); }
     else if (msg.type === 'input') { remote = msg; remoteAt = performance.now(); }
     else if (msg.type === 'button') {
       if (msg.name === 'reset') resetDrone();
       else if (msg.name === 'camera') nextCam();
+      else if (msg.name === 'map') switchMap(msg.value);
       else if (msg.name === 'flightmode') notice(MODE_NAMES[msg.value], 4000, MODE_DESC[msg.value]);
       else if (msg.name === 'hold') notice(msg.value ? '높이 고정' : '높이 고정 풀림', 3000, msg.value ? '지금 높이에 떠 있어요. 스로틀 위아래로 높이를 바꿀 수 있어요.' : '스로틀 가운데 = 떠 있음');
       else if (msg.name === 'stickmode') { notice(msg.value === 'mode1' ? '조종 방식: 모드 1' : '조종 방식: 모드 2', 4000, STICK_DESC[msg.value]); updateHelp(); }
@@ -168,7 +288,7 @@ function updateConn() {
 function updateHelp() {
   const usingKb = keyboardMode && controllers === 0;
   $('help').innerHTML = usingKb
-    ? '<b>스페이스</b> 시동 · <b>W/S</b> 스로틀 · <b>A/D</b> 방향 회전 · <b>방향키</b> 앞뒤/좌우 · <b>M</b> 모드 · <b>H</b> 높이 고정 · <b>C</b> 시점 · <b>R</b> 처음으로'
+    ? '<b>스페이스</b> 시동 · <b>W/S</b> 스로틀 · <b>A/D</b> 방향 회전 · <b>방향키</b> 앞뒤/좌우 · <b>M</b> 모드 · <b>H</b> 높이 고정 · <b>C</b> 시점 · <b>N</b> 맵 · <b>R</b> 처음으로'
     : `휴대폰에서 <b>시동</b>을 누르고 ${remote && remote.stickMode === 'mode1' ? '오른쪽' : '왼쪽'} 스틱을 위로 올리면 떠요 · <b>시점</b> 버튼으로 카메라 바꾸기 · <b>리셋</b>으로 처음 자리로`;
 }
 
@@ -207,6 +327,10 @@ window.addEventListener('keydown', (e) => {
     kb.hold = !kb.hold;
     kb.thr = 0;
     notice(kb.hold ? '높이 고정' : '높이 고정 풀림', 2500);
+  } else if (k === 'n') {
+    // N: 다음 맵
+    const ids = Object.keys(MAPS);
+    switchMap(ids[(ids.indexOf(mapId) + 1) % ids.length]);
   } else if (k === 'c') nextCam();
   else if (k === 'r') { resetDrone(); kb.arm = false; kb.thr = -1; }
   if (k.startsWith('arrow')) e.preventDefault();
@@ -328,7 +452,12 @@ function placeAt(offset, dt, rate) {
   if (!camSmooth.ready) camSmooth.off.copy(offset);
   camSmooth.off.lerp(offset, 1 - Math.exp(-dt * rate));
   camera.position.copy(drone.pos).add(camSmooth.off);
-  if (camera.position.y < 0.3) camera.position.y = 0.3; // 땅 밑으로 안 들어가게
+  keepAboveGround(0.4);
+}
+// 카메라가 땅(언덕) 밑으로 안 들어가게
+function keepAboveGround(margin) {
+  const g = world.groundAt(camera.position.x, camera.position.z) + margin;
+  if (camera.position.y < g) camera.position.y = g;
 }
 // 앞(-z)·오른쪽 방향 (위에서 봤을 때)
 const fwdOf = (h, out) => out.set(-Math.sin(h), 0, -Math.cos(h));
@@ -382,7 +511,7 @@ function updateCamera(dt, mode) {
     fwdOf(h, _a).multiplyScalar(-2.0);
     _a.y = 0.6;
     camera.position.copy(drone.pos).add(_a);
-    if (camera.position.y < 0.3) camera.position.y = 0.3;
+    keepAboveGround(0.4);
     fwdOf(h, _b).multiplyScalar(10).add(drone.pos);
     _b.y = drone.pos.y + 0.2;
     camera.lookAt(_b);
@@ -431,6 +560,18 @@ function updateCamera(dt, mode) {
 
 // ---------- 화면 정보 ----------
 let hudT = 1; // 처음 한 번은 바로 그리기
+// 1초에 몇 장 그리는지 (0.5초마다 다시 셈)
+const fpsMeter = { frames: 0, t: 0 };
+function updateFps(dt) {
+  fpsMeter.frames++;
+  fpsMeter.t += dt;
+  if (fpsMeter.t < 0.5) return;
+  const fps = Math.round(fpsMeter.frames / fpsMeter.t);
+  fpsMeter.frames = 0; fpsMeter.t = 0;
+  const el = $('fps');
+  el.textContent = fps;
+  el.className = 'v ' + (fps >= 50 ? 'good' : fps >= 30 ? 'mid' : 'bad');
+}
 function updateHud(inp) {
   $('mode').textContent = (MODE_NAMES[inp.mode] || inp.mode) + (inp.hold && inp.mode !== 'althold' ? ' · 높이 고정' : '');
   const armEl = $('arm');
@@ -458,12 +599,17 @@ function handleEvents() {
     if (ev.type === 'touchdown') {
       if (ev.speed > 3) { notice('쿵! 너무 세게 내려앉았어요'); net.send({ type: 'haptic', ms: 120 }); }
       else if (ev.speed > 1.2) net.send({ type: 'haptic', ms: 40 });
+    } else if (ev.type === 'wall' && ev.speed > 1) {
+      if (ev.speed > 4) notice('쾅! 건물에 부딪혔어요');
+      net.send({ type: 'haptic', ms: ev.speed > 4 ? 150 : 50 });
     }
   }
   drone.events.length = 0;
 }
 
 // ---------- 시험용: 몇 초 미리 날려두기 (?sim=초) ----------
+// ?alt=높이 : 그 높이에서 시작 (동네를 내려다보며 확인할 때)
+if (params.has('alt')) { drone.pos.y += Number(params.get('alt')) || 50; drone.onGround = false; }
 if (params.has('sim')) {
   const secs = Number(params.get('sim')) || 5;
   drone.armed = true;
@@ -475,23 +621,36 @@ if (params.has('sim')) {
 }
 
 // ---------- 매 프레임 ----------
+const _prevPos = new THREE.Vector3();
+let attribT = 0;
 let last = performance.now();
 function frame(now) {
   // 첫 장면에서 시간이 거꾸로(음수) 잡히는 경우가 있어서 0 아래로는 안 내려가게
   const dt = Math.max(0, Math.min((now - last) / 1000, 0.1));
+  updateFps(Math.max(0, (now - last) / 1000)); // FPS는 실제 걸린 시간으로 (위의 dt는 0.1초에서 잘림)
   last = now;
   demoT += dt;
 
   const inp = currentInput(dt);
   applyArm(inp);
-  drone.update(dt, inp);
+  // 실사 맵이 아직 준비 중이면 드론은 출발 자리 위에 띄워 둠 (땅 높이를 모르니까)
+  if (world.ready === false) {
+    drone.pos.set(drone.spawn.x, world.hoverY, drone.spawn.z);
+    drone.vel.set(0, 0, 0);
+  } else {
+    _prevPos.copy(drone.pos);
+    drone.update(dt, inp);
+    // 건물 벽에 부딪히기 (실사 맵)
+    const hit = world.collide && world.collide(_prevPos, drone);
+    if (hit) drone.events.push({ type: 'wall', speed: hit.speed });
+  }
   handleEvents();
   if (drone.armed) flightTime += dt;
   // 휴대폰 조종기 위쪽에 높이·속도를 보여주도록 0.5초마다 보냄
   telemT += dt;
   if (telemT > 0.5) {
     telemT = 0;
-    net.send({ type: 'telemetry', alt: +(drone.pos.y - drone.p.footHeight).toFixed(1), spd: Math.round(Math.hypot(drone.vel.x, drone.vel.z) * 3.6) });
+    net.send({ type: 'telemetry', map: mapId, loading: world.ready === false, alt: +(drone.pos.y - drone.p.footHeight - drone.spawn.y).toFixed(1), spd: Math.round(Math.hypot(drone.vel.x, drone.vel.z) * 3.6) });
   }
 
   model.root.position.copy(drone.pos);
@@ -509,8 +668,23 @@ function frame(now) {
   }
 
   updateCamera(dt, inp.mode);
+  if (world.clipCamera && CAMS[camIndex].id !== 'fpv') world.clipCamera(drone.pos, camera.position);
   world.follow(drone.pos);
+  if (world.update) world.update(camera, drone.pos);
+  // 실사 맵: 이륙 전에는 다시 잰 출발 자리 높이를 따라감 (높이 표시가 0에서 시작하게)
+  if (world.markTakeoff && flightTime > 0) world.markTakeoff();
+  if (world.markTakeoff && world.ready && !drone.armed && flightTime === 0) {
+    drone.spawn.y = world.spawn.y;
+    // 출발 자리에 앉아 있으면 다시 잰 땅 높이에 맞춰 올려놓음 (땅 밑에서 출발하지 않게)
+    if (Math.hypot(drone.pos.x - drone.spawn.x, drone.pos.z - drone.spawn.z) < 1) {
+      drone.pos.y = drone.spawn.y + drone.p.footHeight;
+      drone.vel.set(0, 0, 0);
+      drone.onGround = true;
+    }
+  }
   renderer.render(scene, camera);
+  // 실사 맵 출처는 보이는 곳에 따라 바뀜
+  if (world.attributionNow && (attribT += dt) > 1) { attribT = 0; $('attrib').textContent = world.attributionNow(); }
   // 비행 정보 화면에서 오류가 나도 비행은 멈추지 않게
   try { hud.update(dt, { inp, camName: CAMS[camIndex].name, flightTime }); }
   catch (err) { if (!hudErrorShown) { hudErrorShown = true; console.error('비행 정보 화면 오류', err); } }

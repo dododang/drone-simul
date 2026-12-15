@@ -84,8 +84,9 @@ function skyDome() {
   return m;
 }
 
-export function buildWorld(scene, { quality = 1 } = {}) {
-  scene.fog = new THREE.Fog('#cfe3f2', 120, 520);
+// 하늘 + 햇빛 + 그림자 (잔디밭 맵과 도시 맵이 같이 씀)
+export function addSkyAndSun(scene, { quality = 1, fogNear = 120, fogFar = 520 } = {}) {
+  scene.fog = new THREE.Fog('#cfe3f2', fogNear, fogFar);
   const sky = skyDome();
   scene.add(sky);
 
@@ -110,6 +111,24 @@ export function buildWorld(scene, { quality = 1 } = {}) {
   const SUN_V = SUN_DIR.clone().cross(SUN_U);
   const texel = (sc.right - sc.left) / sm;
   const _snap = new THREE.Vector3();
+  return {
+    sun, sky,
+    // 그림자가 드론 주변에서 선명하게 보이도록 해를 따라다니게.
+    // 단, 그림자 픽셀 한 칸 단위로만 움직여서 그림자 가장자리가 지글거리지 않게 함
+    follow(target) {
+      const a = Math.round(target.dot(SUN_U) / texel) * texel;
+      const b = Math.round(target.dot(SUN_V) / texel) * texel;
+      const c = target.dot(SUN_DIR);
+      _snap.copy(SUN_U).multiplyScalar(a).addScaledVector(SUN_V, b).addScaledVector(SUN_DIR, c);
+      sun.target.position.copy(_snap);
+      sun.position.copy(_snap).add(SUN_OFFSET);
+      sky.position.copy(target);
+    },
+  };
+}
+
+export function buildWorld(scene, { quality = 1 } = {}) {
+  const env = addSkyAndSun(scene, { quality });
 
   // ----- 땅 -----
   const grass = grassTexture();
@@ -253,22 +272,14 @@ export function buildWorld(scene, { quality = 1 } = {}) {
   }
 
   return {
-    sun, sky, obstacles,
+    sun: env.sun, sky: env.sky, obstacles,
+    spawn: { x: 0, y: 0, z: 0 },
+    groundAt: () => 0,
     // 작은 지도에 그릴 길 (가운데 x,z / 너비 w(x방향) / 길이 d(z방향))
     roads: [
       { x: 14, z: -150, w: 4, d: 600 },
       { x: 0, z: -90, w: 600, d: 4 },
     ],
-    // 그림자가 드론 주변에서 선명하게 보이도록 해를 따라다니게.
-    // 단, 그림자 픽셀 한 칸 단위로만 움직여서 그림자 가장자리가 지글거리지 않게 함
-    follow(target) {
-      const a = Math.round(target.dot(SUN_U) / texel) * texel;
-      const b = Math.round(target.dot(SUN_V) / texel) * texel;
-      const c = target.dot(SUN_DIR);
-      _snap.copy(SUN_U).multiplyScalar(a).addScaledVector(SUN_V, b).addScaledVector(SUN_DIR, c);
-      sun.target.position.copy(_snap);
-      sun.position.copy(_snap).add(SUN_OFFSET);
-      sky.position.copy(target);
-    },
+    follow: env.follow,
   };
 }
