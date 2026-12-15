@@ -215,20 +215,34 @@ const camSmooth = { ready: false, pos: new THREE.Vector3(), look: new THREE.Vect
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const PILOT_POS = new THREE.Vector3(0, 1.7, 7);
 
+// ---------- 속도감 ----------
+// 빨리 날수록: 화면이 넓어지고(시야각), 카메라가 살짝 뒤처짐
+let fovNow = 70;
+function speedFeel(dt) {
+  const v = drone.vel.length();
+  const k = Math.min(1, v / 18);           // 0(정지) ~ 1(시속 65km 이상)
+  return { v, k };
+}
+function setFov(target, dt) {
+  fovNow += (target - fovNow) * (1 - Math.exp(-dt * 3));
+  camera.fov = fovNow;
+}
 function updateCamera(dt, mode) {
   const cam = CAMS[camIndex].id;
   const h = drone.heading();
+  const { k } = speedFeel(dt);
   if (cam === 'chase') {
-    // 드론 뒤 위쪽에서 부드럽게 따라감
-    _a.set(Math.sin(h) * 3.2, 1.1, Math.cos(h) * 3.2).add(drone.pos);
+    // 드론 뒤 위쪽에서 부드럽게 따라감. 빠를수록 조금 더 뒤로, 조금 더 늦게 따라옴
+    const back = 3.2 + k * 1.4, up = 1.1 - k * 0.3;
+    _a.set(Math.sin(h) * back, up, Math.cos(h) * back).add(drone.pos);
     if (_a.y < 0.4) _a.y = 0.4;
     _b.copy(drone.pos); _b.y += 0.25;
     if (!camSmooth.ready) { camSmooth.pos.copy(_a); camSmooth.look.copy(_b); camSmooth.ready = true; }
-    camSmooth.pos.lerp(_a, 1 - Math.exp(-dt * 5));
+    camSmooth.pos.lerp(_a, 1 - Math.exp(-dt * (5 - k * 1.5)));
     camSmooth.look.lerp(_b, 1 - Math.exp(-dt * 12));
     camera.position.copy(camSmooth.pos);
     camera.lookAt(camSmooth.look);
-    camera.fov = 70;
+    setFov(70 + k * 20, dt);
   } else if (cam === 'fpv') {
     camera.position.copy(drone.pos);
     if (mode === 'althold') {
@@ -237,13 +251,13 @@ function updateCamera(dt, mode) {
       _q.setFromEuler(_e);
       camera.quaternion.slerp(_q, camSmooth.ready ? 1 - Math.exp(-dt * 10) : 1);
       camSmooth.ready = true;
-      camera.fov = 75;
+      setFov(75 + k * 12, dt);
     } else {
       // FPV: 카메라가 몸체에 고정 (아크로는 위로 25도 들려 있음)
       const up = mode === 'acro' ? 25 : 8;
       _q.setFromAxisAngle(_a.set(1, 0, 0), up * Math.PI / 180);
       camera.quaternion.copy(drone.quat).multiply(_q);
-      camera.fov = 100;
+      setFov(100 + k * 12, dt);
     }
     _a.set(0, 0.03, -0.13).applyQuaternion(drone.quat);
     camera.position.add(_a);
@@ -256,7 +270,7 @@ function updateCamera(dt, mode) {
     camera.lookAt(camSmooth.look);
     // 멀어지면 조금 확대 (사람 눈이 멀리 집중하듯)
     const d = PILOT_POS.distanceTo(drone.pos);
-    camera.fov = THREE.MathUtils.clamp(70 - (d - 10) * 0.5, 30, 70);
+    camera.fov = fovNow = THREE.MathUtils.clamp(70 - (d - 10) * 0.5, 30, 70);
   }
   camera.updateProjectionMatrix();
 }

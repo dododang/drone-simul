@@ -9,6 +9,12 @@ function rng(seed) {
   };
 }
 
+// 땅 위에 얇게 까는 것(길, 이착륙장)이 잔디와 겹쳐서 깜빡이지 않게
+// '항상 땅보다 앞에 그려라'는 표시. 숫자가 클수록 더 위에 그려짐 (교차로처럼 겹칠 때)
+function onGround(level) {
+  return { polygonOffset: true, polygonOffsetFactor: -level * 2, polygonOffsetUnits: -level * 4 };
+}
+
 function grassTexture() {
   const S = 512;
   const c = document.createElement('canvas');
@@ -97,6 +103,13 @@ export function buildWorld(scene, { quality = 1 } = {}) {
   sun.shadow.bias = -0.0004;
   sun.shadow.normalBias = 0.03;
   scene.add(sun, sun.target);
+  // 그림자 카메라의 가로·세로 방향 (three.js가 해에서 내려다볼 때 쓰는 방향과 똑같이)
+  const SUN_OFFSET = new THREE.Vector3(40, 80, 25);
+  const SUN_DIR = SUN_OFFSET.clone().normalize();
+  const SUN_U = new THREE.Vector3(0, 1, 0).cross(SUN_DIR).normalize();
+  const SUN_V = SUN_DIR.clone().cross(SUN_U);
+  const texel = (sc.right - sc.left) / sm;
+  const _snap = new THREE.Vector3();
 
   // ----- 땅 -----
   const grass = grassTexture();
@@ -112,22 +125,23 @@ export function buildWorld(scene, { quality = 1 } = {}) {
   // 이착륙장
   const pad = new THREE.Mesh(
     new THREE.CircleGeometry(2.2, 48),
-    new THREE.MeshStandardMaterial({ map: padTexture(), roughness: 0.9 }),
+    new THREE.MeshStandardMaterial({ map: padTexture(), roughness: 0.9, ...onGround(3) }),
   );
   pad.rotation.x = -Math.PI / 2;
-  pad.position.y = 0.01;
+  pad.position.y = 0.03;
   pad.receiveShadow = true;
   scene.add(pad);
 
   // 길 (거리감과 방향 잡는 데 도움)
-  const roadMat = new THREE.MeshStandardMaterial({ color: '#8c8577', roughness: 1 });
+  const roadMat = new THREE.MeshStandardMaterial({ color: '#8c8577', roughness: 1, ...onGround(1) });
+  const roadMat2 = new THREE.MeshStandardMaterial({ color: '#8c8577', roughness: 1, ...onGround(2) });
   const road1 = new THREE.Mesh(new THREE.PlaneGeometry(4, 600), roadMat);
   road1.rotation.x = -Math.PI / 2;
-  road1.position.set(14, 0.005, -150);
+  road1.position.set(14, 0.02, -150);
   road1.receiveShadow = true;
-  const road2 = new THREE.Mesh(new THREE.PlaneGeometry(600, 4), roadMat);
+  const road2 = new THREE.Mesh(new THREE.PlaneGeometry(600, 4), roadMat2);
   road2.rotation.x = -Math.PI / 2;
-  road2.position.set(0, 0.006, -90);
+  road2.position.set(0, 0.025, -90);
   road2.receiveShadow = true;
   scene.add(road1, road2);
 
@@ -196,6 +210,36 @@ export function buildWorld(scene, { quality = 1 } = {}) {
   leaves.receiveShadow = true;
   scene.add(trunks, leaves);
 
+  // ----- 덤불·돌·풀숲 (낮게 날 때 지나가는 게 눈에 보여서 속도감이 남) -----
+  // 그림자는 끄고 한 번에 그려서 가볍게
+  const clutter = [
+    { n: 900, geo: new THREE.IcosahedronGeometry(1, 0), color: [0.27, 0.42, 0.15], size: [0.3, 0.7], squash: 0.7, sink: 0.25 }, // 덤불
+    { n: 500, geo: new THREE.DodecahedronGeometry(1, 0), color: [0.08, 0.05, 0.36], size: [0.12, 0.4], squash: 0.6, sink: 0.35 },  // 돌
+    { n: 2200, geo: new THREE.ConeGeometry(0.5, 1, 4), color: [0.25, 0.45, 0.2], size: [0.15, 0.35], squash: 1.6, sink: 0 },      // 풀숲
+  ];
+  const freeSpot = (x, z) =>
+    Math.hypot(x, z) > 4 &&
+    !(x > 18 && x < 112 && z < -100 && z > -210) &&
+    Math.abs(x - 14) > 3 && Math.abs(z + 90) > 3;
+  for (const c of clutter) {
+    const mesh = new THREE.InstancedMesh(c.geo, new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }), c.n);
+    let i = 0;
+    while (i < c.n) {
+      // 가까운 곳에 더 많이 (먼 곳은 안 보이니까)
+      const a = r() * Math.PI * 2, dd = 5 + Math.pow(r(), 1.6) * 260;
+      const x = Math.cos(a) * dd, z = Math.sin(a) * dd;
+      if (!freeSpot(x, z)) continue;
+      const sz = c.size[0] + r() * (c.size[1] - c.size[0]);
+      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), r() * 6.28);
+      m.compose(p.set(x, sz * (c.squash - c.sink) * 0.5, z), q, s.set(sz, sz * c.squash, sz));
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, col.setHSL(c.color[0] + (r() - 0.5) * 0.05, c.color[1], c.color[2] * (0.75 + r() * 0.4)));
+      i++;
+    }
+    mesh.receiveShadow = true;
+    scene.add(mesh);
+  }
+
   // ----- 거리 표시 깃발 (10m, 25m, 50m) -----
   const poleMat = new THREE.MeshStandardMaterial({ color: '#e0e0e0' });
   const flagMat = new THREE.MeshStandardMaterial({ color: '#ff6b3d', side: THREE.DoubleSide });
@@ -210,10 +254,15 @@ export function buildWorld(scene, { quality = 1 } = {}) {
 
   return {
     sun, sky, obstacles,
-    // 그림자가 드론 주변에서 선명하게 보이도록 해를 따라다니게
+    // 그림자가 드론 주변에서 선명하게 보이도록 해를 따라다니게.
+    // 단, 그림자 픽셀 한 칸 단위로만 움직여서 그림자 가장자리가 지글거리지 않게 함
     follow(target) {
-      sun.position.set(target.x + 40, target.y + 80, target.z + 25);
-      sun.target.position.copy(target);
+      const a = Math.round(target.dot(SUN_U) / texel) * texel;
+      const b = Math.round(target.dot(SUN_V) / texel) * texel;
+      const c = target.dot(SUN_DIR);
+      _snap.copy(SUN_U).multiplyScalar(a).addScaledVector(SUN_V, b).addScaledVector(SUN_DIR, c);
+      sun.target.position.copy(_snap);
+      sun.position.copy(_snap).add(SUN_OFFSET);
       sky.position.copy(target);
     },
   };

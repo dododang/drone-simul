@@ -19,29 +19,31 @@ export const DEFAULT_PARAMS = {
   maxTorque: new Vector3(0.9, 0.25, 0.9),    // 최대 회전 힘 (N·m)
   motorLag: 0.035,         // 모터 반응 지연 (초)
   dragLinear: 0.06,        // 공기 저항 (느릴 때)
-  dragQuad: 0.022,         // 공기 저항 (빠를 때, 속도 제곱)
+  dragQuad: 0.017,         // 공기 저항 (빠를 때, 속도 제곱)
   angularDrag: 0.004,
   // 앵글 모드
-  maxAngle: 35 * DEG,
+  maxAngle: 40 * DEG,
   angleGain: 9,
   // 아크로 모드 (FPV)
-  acroRate: 600 * DEG,
+  acroRate: 670 * DEG,
   acroExpo: 0.45,
   // 공통
-  yawRate: 160 * DEG,
+  yawRate: 200 * DEG,
   rateGain: new Vector3(28, 14, 28),
   // 촬영 모드 (고도 유지 + 손 떼면 멈춤)
-  camMaxSpeed: 9,          // m/s 수평
-  camMaxClimb: 3,          // m/s 상승
-  camMaxDescent: 2.2,      // m/s 하강
-  camMaxTilt: 25 * DEG,
-  camYawRate: 90 * DEG,
+  camMaxSpeed: 14,         // m/s 수평 (약 50km/h)
+  camMaxClimb: 4.5,        // m/s 상승
+  camMaxDescent: 3,        // m/s 하강
+  camMaxTilt: 32 * DEG,
+  camYawRate: 125 * DEG,
   // 몸체
   footHeight: 0.09,        // 바닥에서 몸체 중심까지
 };
 
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 const expo = (x, e) => x * (1 - e) + x * x * x * e;
+// 가운데 근처 감도를 25%까지 올림 (끝은 그대로 1)
+const boost = (x) => clamp(x * (1 + 0.25 * (1 - Math.abs(x))), -1, 1);
 
 // 미리 만들어 두고 계속 다시 씀 (매 프레임 새로 만들지 않게)
 const _v = new Vector3(), _v2 = new Vector3(), _f = new Vector3(), _up = new Vector3();
@@ -122,17 +124,18 @@ export class Drone {
       thrustCmd = ((input.ly + 1) / 2) * this.maxThrust;
     } else if (input.mode === 'angle') {
       this._angleTarget(-input.ry * P.maxAngle, -input.rx * P.maxAngle, rateTarget);
-      rateTarget.y = -expo(input.lx, 0.3) * P.yawRate;
+      rateTarget.y = -expo(input.lx, 0.2) * P.yawRate;
       thrustCmd = ((input.ly + 1) / 2) * this.maxThrust;
     } else {
       // 촬영 모드: 스틱 = 원하는 속도. 손 떼면 그 자리에 멈춤.
       const h = this.heading();
       const fx = -Math.sin(h), fz = -Math.cos(h);   // 앞 방향
       const rxv = Math.cos(h), rzv = -Math.sin(h);  // 오른쪽 방향
-      const sF = input.ry * P.camMaxSpeed, sR = input.rx * P.camMaxSpeed;
+      // 스틱을 살짝만 밀어도 반응이 오도록 조금 키움 (끝까지 밀면 똑같이 최고 속도)
+      const sF = boost(input.ry) * P.camMaxSpeed, sR = boost(input.rx) * P.camMaxSpeed;
       const tvx = fx * sF + rxv * sR, tvz = fz * sF + rzv * sR;
       // 원하는 가속도 (부드럽게 출발하고 부드럽게 멈춤)
-      let ax = (tvx - this.vel.x) * 1.6, az = (tvz - this.vel.z) * 1.6;
+      let ax = (tvx - this.vel.x) * 2.2, az = (tvz - this.vel.z) * 2.2;
       const aMax = G * Math.tan(P.camMaxTilt);
       const aLen = Math.hypot(ax, az);
       if (aLen > aMax) { ax *= aMax / aLen; az *= aMax / aLen; }
@@ -144,7 +147,7 @@ export class Drone {
       const pitch = clamp(-Math.atan2(aF, G), -P.camMaxTilt, P.camMaxTilt);
       const roll = clamp(-Math.atan2(aR, G), -P.camMaxTilt, P.camMaxTilt);
       this._angleTarget(pitch, roll, rateTarget);
-      rateTarget.y = -expo(input.lx, 0.2) * P.camYawRate;
+      rateTarget.y = -boost(input.lx) * P.camYawRate;
       // 높이: 스틱 위아래 = 오르내리는 속도
       const ly = Math.abs(input.ly) < 0.06 ? 0 : input.ly;
       const vzT = ly > 0 ? ly * P.camMaxClimb : ly * P.camMaxDescent;
@@ -231,12 +234,12 @@ export class Drone {
   }
 
   // 한 프레임 동안 작은 단계로 나눠서 계산 (정확하고 안정적으로)
-  update(frameDt, input, substep = 1 / 500) {
+  // 화면 한 장 시간을 똑같은 크기로 쪼개서 계산 → 매 장면 움직임이 고르게 (덜컹거림 없음)
+  update(frameDt, input, maxStep = 1 / 500) {
     frameDt = Math.min(frameDt, 0.1);
-    this._acc = (this._acc || 0) + frameDt;
-    while (this._acc >= substep) {
-      this.step(substep, input);
-      this._acc -= substep;
-    }
+    if (frameDt <= 0) return;
+    const n = Math.ceil(frameDt / maxStep);
+    const dt = frameDt / n;
+    for (let i = 0; i < n; i++) this.step(dt, input);
   }
 }

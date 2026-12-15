@@ -57,6 +57,31 @@ function toast(text, ms = 1800) {
 }
 function buzz(ms) { if (navigator.vibrate) navigator.vibrate(ms); }
 
+// ---------- 버튼 누르기 ----------
+// 사파리의 기본 '클릭'은 손가락이 살짝만 움직여도 취소돼서 버튼이 잘 안 눌려요.
+// 그래서 버튼 위에서 손가락을 떼는 순간 바로 'tap'으로 처리해요 (조금 밀려도 버튼 근처면 인정).
+const pressed = new Map();
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest && e.target.closest('button');
+  if (!b) return;
+  pressed.set(e.pointerId, b);
+  b.classList.add('pressed');
+}, true);
+document.addEventListener('pointerup', (e) => {
+  const b = pressed.get(e.pointerId);
+  if (!b) return;
+  pressed.delete(e.pointerId);
+  b.classList.remove('pressed');
+  const r = b.getBoundingClientRect(), pad = 16;
+  if (e.clientX >= r.left - pad && e.clientX <= r.right + pad && e.clientY >= r.top - pad && e.clientY <= r.bottom + pad) {
+    b.dispatchEvent(new CustomEvent('tap'));
+  }
+}, true);
+document.addEventListener('pointercancel', (e) => {
+  const b = pressed.get(e.pointerId);
+  if (b) { b.classList.remove('pressed'); pressed.delete(e.pointerId); }
+}, true);
+
 // ---------- 가로 화면 ----------
 // 휴대폰이 세로로 서 있으면(자동 회전이 꺼져 있어도) 화면을 미리 90도 돌려서 보여줌.
 // 휴대폰을 왼쪽으로 눕히면 바로 똑바로 보여요.
@@ -126,7 +151,7 @@ function setArm(on) {
   armBtn.classList.toggle('on', on);
   armBtn.textContent = on ? '시동 끄기' : '시동';
 }
-armBtn.addEventListener('click', () => {
+armBtn.addEventListener('tap', () => {
   if (state.arm) { setArm(false); buzz(20); return; }
   // 실제 드론처럼, 스로틀을 끝까지 내려야 시동이 걸림 (촬영 모드는 가운데 이하면 됨)
   const low = throttleSprings() ? thr() <= 0.05 : thr() <= -0.9;
@@ -152,7 +177,7 @@ function openSheet(sheet) {
   if (close) close.style.display = sheet === stickSheet && !state.stickMode ? 'none' : '';
 }
 function closeSheet(sheet) { sheet.classList.remove('show'); }
-document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => closeSheet(b.closest('.sheet'))));
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('tap', () => closeSheet(b.closest('.sheet'))));
 
 function applyStickMode(mode) {
   const before = state.stickMode;
@@ -165,8 +190,8 @@ function applyStickMode(mode) {
     if (!throttleSprings()) setThr(-1);
   } else if (!before && !throttleSprings()) setThr(-1);
 }
-stickBtn.addEventListener('click', () => { openSheet(stickSheet); buzz(10); });
-stickSheet.querySelectorAll('[data-stick]').forEach((b) => b.addEventListener('click', () => {
+stickBtn.addEventListener('tap', () => { openSheet(stickSheet); buzz(10); });
+stickSheet.querySelectorAll('[data-stick]').forEach((b) => b.addEventListener('tap', () => {
   if (state.arm && b.dataset.stick !== state.stickMode) {
     toast('날고 있을 때는 바꿀 수 없어요 · 시동을 먼저 꺼 주세요');
     buzz([30, 40, 30]);
@@ -192,8 +217,8 @@ function applyFlight(id) {
   if (throttleSprings()) { if (!held) setThr(0); }          // 높이 유지 = 가운데
   else if (!state.arm && !held) setThr(-1);                  // 땅에 있을 때는 바닥으로
 }
-flightBtn.addEventListener('click', () => { openSheet(flightSheet); buzz(10); });
-flightSheet.querySelectorAll('[data-flight]').forEach((b) => b.addEventListener('click', () => {
+flightBtn.addEventListener('tap', () => { openSheet(flightSheet); buzz(10); });
+flightSheet.querySelectorAll('[data-flight]').forEach((b) => b.addEventListener('tap', () => {
   applyFlight(b.dataset.flight);
   closeSheet(flightSheet);
   net.send({ type: 'button', name: 'flightmode', value: state.flight });
@@ -201,13 +226,24 @@ flightSheet.querySelectorAll('[data-flight]').forEach((b) => b.addEventListener(
   buzz(15);
 }));
 
-document.getElementById('reset').addEventListener('click', () => {
+document.getElementById('reset').addEventListener('tap', () => {
   net.send({ type: 'button', name: 'reset' });
   setArm(false);
   setThr(throttleSprings() ? 0 : -1);
   buzz(15);
 });
-document.getElementById('camera').addEventListener('click', () => {
+// 새로고침: 날고 있을 때 잘못 눌러서 조종이 끊기지 않게, 시동 중에는 두 번 눌러야 함
+let reloadArmedAt = 0;
+document.getElementById('reload').addEventListener('tap', () => {
+  if (state.arm && performance.now() - reloadArmedAt > 2500) {
+    reloadArmedAt = performance.now();
+    toast('날고 있어요 · 한 번 더 누르면 새로고침해요 (그동안 드론은 천천히 내려와요)', 2500);
+    buzz([30, 40, 30]);
+    return;
+  }
+  location.reload();
+});
+document.getElementById('camera').addEventListener('tap', () => {
   net.send({ type: 'button', name: 'camera' });
   buzz(10);
 });
@@ -223,15 +259,21 @@ function layoutSticks() {
   dpr = Math.min(window.devicePixelRatio || 1, 3);
   canvas.width = Math.round(W * dpr);
   canvas.height = Math.round(H * dpr);
-  // 위쪽 버튼 줄(약 52px)과 아래 이름표(약 44px)를 피해서 스틱 자리 잡기
-  const top = 52, bottom = 44;
-  R = Math.max(45, Math.min(W * 0.17, (H - top - bottom) / 2 - 4));
-  const cy = top + (H - top - bottom) / 2;
-  // 엄지가 편하도록 스틱을 화면 양 끝 가까이 (바깥쪽에 스로틀 막대 자리 34px만 남김)
-  // 아이폰 노치 같은 가려지는 부분은 피함
+  // 위쪽 버튼 줄(약 72px)을 피해서 스틱 자리 잡기
+  const top = 72, bottom = 44;
+  // 스틱 칸 크기: 화면 크기와 상관없이 항상 같게 (반지름 88 = 한 변 약 176)
+  // 사파리든 홈 화면 앱이든 같은 크기. 화면이 아주 작을 때만 줄임
+  R = Math.max(42, Math.min(88, W * 0.13, ((H - top - bottom) / 2 - 4) * 0.78));
+  // 엄지가 편하도록 스틱을 화면 양 끝 가까이, 아래쪽으로
+  // 아이폰 노치·홈 막대 같은 가려지는 부분은 피함
   const safe = safeInsets();
-  const edgeL = 34 + (rotated ? safe.top : safe.left);
-  const edgeR = 34 + (rotated ? safe.bottom : safe.right);
+  const bottomSafe = rotated ? 0 : safe.bottom;
+  // 이름표는 스틱 위에 있으니 스틱은 화면 아래쪽 끝까지 내림
+  const cy = Math.max(top + 40 + R, H - bottomSafe - R - 14);
+  // 시동·리셋 버튼도 스틱과 같은 높이에
+  document.getElementById('center').style.top = cy + 'px';
+  const edgeL = 16 + (rotated ? safe.top : safe.left);
+  const edgeR = 16 + (rotated ? safe.bottom : safe.right);
   sticks.L.cx = Math.min(W * 0.3, edgeL + R); sticks.L.cy = cy;
   sticks.R.cx = Math.max(W * 0.7, W - edgeR - R); sticks.R.cy = cy;
 }
@@ -249,6 +291,13 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 function onDown(e) {
   if (e.target !== canvas) return;
   const p = toStage(e);
+  // 버튼 근처를 누르면 스틱을 잡지 않음 (버튼을 살짝 빗나가도 스틱이 움직이지 않게)
+  //  - 위쪽 버튼 줄 아래로 10px까지
+  //  - 가운데 시동·리셋 버튼 세로줄 (버튼 너비 + 양쪽 16px)
+  const topBar = document.querySelector('.top');
+  const center = document.getElementById('center');
+  if (p.y < topBar.offsetHeight + 10) return;
+  if (Math.abs(p.x - W / 2) < center.offsetWidth / 2 + 16) return;
   const side = p.x < W / 2 ? 'L' : 'R';
   const s = sticks[side];
   if (s.pointerId !== null) return;
@@ -390,15 +439,17 @@ function drawStick(side) {
   ctx.font = `12px ${FONT}`;
   const ud = isThr ? '위아래: 높이 (스로틀)' : '위아래: 앞뒤 (엘리베이터)';
   const lr = side === 'L' ? '좌우: 방향 회전 (러더)' : '좌우: 좌우 이동 (에일러론)';
-  ctx.fillText(ud, s.cx, s.cy + R + 20);
-  ctx.fillText(lr, s.cx, s.cy + R + 36);
+  // 이름표는 스틱 위쪽에
+  ctx.fillText(ud, s.cx, s.cy - R - 26);
+  ctx.fillText(lr, s.cx, s.cy - R - 10);
 }
 
 function drawThrottleBar() {
   const side = throttleSide();
   const s = sticks[side];
   // 스로틀 막대는 스틱 바깥쪽에 (모드 2는 왼쪽, 모드 1은 오른쪽)
-  const x = side === 'L' ? s.cx - R - 26 : s.cx + R + 18;
+  // 스로틀 막대는 스틱 안쪽(화면 가운데 쪽)에 (모드 2는 왼쪽 스틱 오른편, 모드 1은 오른쪽 스틱 왼편)
+  const x = side === 'L' ? s.cx + R + 14 : s.cx - R - 22;
   const top = s.cy - R, h = R * 2;
   const v = thr();
   roundRect(x, top, 8, h, 4);
@@ -421,7 +472,7 @@ function drawThrottleBar() {
   const label = throttleSprings()
     ? (v > 0.05 ? '상승' : v < -0.05 ? '하강' : '유지')
     : Math.round((v + 1) * 50) + '%';
-  ctx.fillText(label, x + 4, top + h + 20);
+  ctx.fillText(label, x + 4, top - 10);
 }
 
 function draw() {
