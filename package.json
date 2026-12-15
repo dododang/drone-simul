@@ -1,0 +1,15 @@
+{
+  "name": "drone-sim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PC 화면 + 휴대폰 조종기 드론 시뮬레이터",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "three": "^0.170.0",
+    "ws": "^8.18.0"
+  }
+}

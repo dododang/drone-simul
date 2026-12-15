@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>드론 시뮬레이터</title>
+<style>
+  :root {
+    --bg: #0b0f14;
+    --panel: rgba(13, 18, 25, 0.72);
+    --line: rgba(255, 255, 255, 0.12);
+    --text: #e6edf3;
+    --dim: #9aa7b4;
+    --accent: #3ddc97;
+    --warn: #ffb020;
+    --danger: #ff4d4f;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font-family: "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; }
+  #view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+
+  .panel { position: fixed; background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+
+  /* 왼쪽 위: 비행 정보 */
+  #hud { left: 16px; top: 16px; padding: 12px 14px; min-width: 210px; }
+  #hud .row1 { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .chip { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); }
+  .chip.mode { color: var(--accent); border-color: rgba(61,220,151,.5); }
+  .chip.armed { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .chip.off { color: var(--dim); }
+  .grid { display: grid; grid-template-columns: auto auto; gap: 4px 18px; font-size: 13px; }
+  .grid .k { color: var(--dim); }
+  .grid .v { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+
+  /* 오른쪽 위: 연결 상태 */
+  #conn { right: 16px; top: 16px; padding: 10px 14px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--danger); }
+  .dot.ok { background: var(--accent); box-shadow: 0 0 10px rgba(61,220,151,.6); }
+
+  /* 가운데: 알림 */
+  #notice { left: 50%; top: 18%; transform: translateX(-50%); padding: 10px 18px; font-size: 16px; font-weight: 700;
+    color: var(--warn); border-color: rgba(255,176,32,.6); opacity: 0; transition: opacity .25s; pointer-events: none; white-space: nowrap; }
+  #notice.show { opacity: 1; }
+  #notice { text-align: center; }
+  #notice .sub { margin-top: 4px; font-size: 13px; font-weight: 400; color: var(--text); }
+
+  /* 아래 양쪽: 스틱 위치 */
+  .stickbox { bottom: 16px; padding: 8px; }
+  .stickbox canvas { width: 96px; height: 96px; display: block; }
+  #stickL { left: 16px; } #stickR { right: 16px; }
+
+  /* 아래 가운데: 도움말 */
+  #help { left: 50%; bottom: 16px; transform: translateX(-50%); padding: 8px 14px; font-size: 12px; color: var(--dim);
+    text-align: center; line-height: 1.6; max-width: calc(100% - 300px); }
+  #help b { color: var(--text); }
+
+  /* 연결 안내 (휴대폰이 아직 안 붙었을 때) */
+  #join { left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 22px; width: min(360px, calc(100% - 32px)); text-align: center; }
+  #join h2 { margin: 0 0 4px; font-size: 18px; }
+  #join p { margin: 0 0 14px; color: var(--dim); font-size: 13px; line-height: 1.6; }
+  #qr { width: 220px; height: 220px; background: #fff; border-radius: 10px; display: block; margin: 0 auto; }
+  #url { margin-top: 10px; font-family: Consolas, monospace; font-size: 12px; color: var(--accent); word-break: break-all; }
+  #alt { margin-top: 6px; font-size: 11px; color: var(--dim); }
+  #alt a { color: var(--dim); }
+  #join .kb { margin-top: 12px; font-size: 12px; color: var(--dim); }
+  #join.hidden { display: none; }
+
+  @media (max-width: 700px) { #help { display: none; } }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div class="panel" id="hud">
+  <div class="row1"><span class="chip mode" id="mode">촬영 모드</span><span class="chip off" id="arm">시동 꺼짐</span></div>
+  <div class="grid">
+    <span class="k">높이</span><span class="v" id="altv">0.0 m</span>
+    <span class="k">속도</span><span class="v" id="spd">0 km/h</span>
+    <span class="k">오르내림</span><span class="v" id="vs">0.0 m/s</span>
+    <span class="k">출발점까지</span><span class="v" id="dist">0 m</span>
+    <span class="k">시점</span><span class="v" id="cam">뒤에서 따라가기</span>
+  </div>
+</div>
+
+<div class="panel" id="conn"><span class="dot" id="dot"></span><span id="connText">조종기를 기다리는 중</span></div>
+<div class="panel" id="notice"></div>
+
+<div class="panel stickbox" id="stickL"><canvas width="192" height="192"></canvas></div>
+<div class="panel stickbox" id="stickR"><canvas width="192" height="192"></canvas></div>
+<div class="panel" id="help"></div>
+
+<div class="panel" id="join">
+  <h2>휴대폰으로 조종기 연결</h2>
+  <p>같은 와이파이에서 QR 코드를 찍고<br>휴대폰을 가로로 돌려 주세요</p>
+  <img id="qr" alt="조종기 연결 QR 코드">
+  <div id="url">주소 확인 중…</div>
+  <div id="alt"></div>
+  <div class="kb">휴대폰 없이 키보드로 해 보려면 <b>아무 키</b>나 누르세요</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.js" } }
+</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
