@@ -6,6 +6,7 @@ import { buildWorld } from './sim/world.js';
 import { buildDroneModel } from './sim/drone-model.js';
 
 const $ = (id) => document.getElementById(id);
+const speedFx = document.getElementById('speedfx');
 const params = new URLSearchParams(location.search);
 const MODE_NAMES = { althold: '촬영 모드', angle: '앵글 모드', acro: '아크로 모드' };
 const MODE_DESC = {
@@ -19,8 +20,10 @@ const STICK_DESC = {
 };
 const CAMS = [
   { id: 'chase', name: '뒤에서 따라가기' },
+  { id: 'locked', name: '뒤에 고정' },
   { id: 'fpv', name: '드론 카메라' },
-  { id: 'pilot', name: '조종사 눈높이' },
+  { id: 'top', name: '위에서 보기' },
+  { id: 'side', name: '옆에서 보기' },
 ];
 
 // ---------- 3D 기본 ----------
@@ -46,6 +49,79 @@ function resize() {
 }
 window.addEventListener('resize', resize);
 resize();
+
+// ---------- 바람 줄무늬 (속도감) ----------
+// 공기 중에 떠 있는 먼지처럼 세상에 고정된 점들을 드론 앞쪽에 뿌려 두고,
+// 빠르게 지나갈 때 움직이는 방향으로 꼬리를 그려서 휙휙 스쳐 가는 느낌을 냄
+const streaks = (() => {
+  const N = 20;
+  const pts = new Float32Array(N * 3);            // 먼지 위치 (세상 기준)
+  const pos = new Float32Array(N * 2 * 3);         // 줄 하나 = 점 두 개
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const mat = new THREE.LineBasicMaterial({ color: '#dfe6ee', transparent: true, opacity: 0, depthWrite: false, fog: false });
+  const lines = new THREE.LineSegments(geo, mat);
+  lines.frustumCulled = false;
+  scene.add(lines);
+  const dir = new THREE.Vector3(), side = new THREE.Vector3(), tmp = new THREE.Vector3();
+  let ready = false;
+  let fade = 0, lastV = 0;   // 속도가 줄기 시작하면 빨리 사라지게
+  function spawn(i, center, ahead) {
+    // 드론이 가는 쪽 앞에 넓게 뿌림 (처음엔 주변 전체에)
+    const f = ahead ? 6 + Math.random() * 30 : (Math.random() - 0.2) * 36;
+    side.set(-dir.z, 0, dir.x);
+    tmp.copy(center).addScaledVector(dir, f)
+      .addScaledVector(side, (Math.random() - 0.5) * 20);
+    tmp.y = Math.max(0.2, center.y + (Math.random() - 0.55) * 7);
+    pts[i * 3] = tmp.x; pts[i * 3 + 1] = tmp.y; pts[i * 3 + 2] = tmp.z;
+  }
+  return {
+    get fade() { return fade; },
+    update(dt, hide) {
+      const v = drone.vel.length();
+      const k = THREE.MathUtils.smoothstep(v, 18, 21); // 시속 65km부터 보이기 시작 (75km면 가장 진하게)
+      // 속도가 줄어드는 중(1초에 1m/s 넘게)이면 0.2초 안에 사라지고, 빨라지거나 그대로면 천천히 나타남
+      const accel = dt > 0 ? (v - lastV) / dt : 0;
+      lastV = v;
+      const want = accel < -1 ? 0 : 1;
+      fade += (want - fade) * (1 - Math.exp(-dt * (want ? 3 : 15)));
+      // 선은 화면 점 1개보다 얇게 그릴 수 없어서, 덜 진하게 해서 가늘어 보이게 함
+      mat.opacity = hide ? 0 : k * fade * 0.45;
+      lines.visible = mat.opacity > 0.01;
+      if (v > 0.5) dir.copy(drone.vel).setY(0).normalize();
+      else if (!ready) dir.set(0, 0, -1);
+      if (!ready) { for (let i = 0; i < N; i++) spawn(i, drone.pos, false); ready = true; }
+      const trail = Math.min(3, v * 0.1);      // 꼬리 길이 (빠를수록 길게)
+      for (let i = 0; i < N; i++) {
+        const x = pts[i * 3], y = pts[i * 3 + 1], z = pts[i * 3 + 2];
+        // 드론 뒤로 많이 지나갔거나 너무 멀면 다시 앞쪽에 뿌림
+        const dx = x - drone.pos.x, dz = z - drone.pos.z;
+        const along = dx * dir.x + dz * dir.z;
+        if (along < -6 || dx * dx + dz * dz > 45 * 45) spawn(i, drone.pos, true);
+        const j = i * 6;
+        pos[j] = pts[i * 3]; pos[j + 1] = pts[i * 3 + 1]; pos[j + 2] = pts[i * 3 + 2];
+        pos[j + 3] = pts[i * 3] - drone.vel.x * trail / Math.max(v, 0.1);
+        pos[j + 4] = pts[i * 3 + 1] - drone.vel.y * trail / Math.max(v, 0.1);
+        pos[j + 5] = pts[i * 3 + 2] - drone.vel.z * trail / Math.max(v, 0.1);
+      }
+      geo.attributes.position.needsUpdate = true;
+    },
+  };
+})();
+
+// ---------- 위에서 보기용 방향 화살표 ----------
+// 위에서 보면 드론이 작아서, 드론 위에 앞쪽을 가리키는 주황 화살표를 띄움 (이 시점에서만 보임)
+const topArrow = (() => {
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.75); shape.lineTo(0.45, -0.35); shape.lineTo(0, -0.12); shape.lineTo(-0.45, -0.35); shape.closePath();
+  const geo = new THREE.ShapeGeometry(shape);
+  geo.rotateX(-Math.PI / 2); // 바닥과 나란하게, 뾰족한 쪽이 앞(-z)
+  const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: '#ff8a1f', transparent: true, opacity: 0.75, depthTest: false }));
+  m.renderOrder = 10;
+  m.visible = false;
+  scene.add(m);
+  return m;
+})();
 
 // ---------- 드론 ----------
 const drone = new Drone();
@@ -169,7 +245,7 @@ function currentInput(dt) {
 let demoT = 0;
 function demoInput() {
   const t = demoT;
-  return { lx: t > 6 && t < 8 ? 0.4 : 0, ly: t < 2.2 ? 0.8 : 0, rx: 0, ry: t > 3 ? 0.35 : 0, arm: true, mode: 'althold' };
+  return { lx: t > 6 && t < 8 ? 0.4 : 0, ly: t < 2.2 ? 0.8 : 0, rx: 0, ry: t > 3 ? (params.get('demo') === 'fast' ? 1 : 0.35) : 0, arm: true, mode: 'althold' };
 }
 
 // ---------- 시동 / 리셋 ----------
@@ -218,46 +294,75 @@ function notice(text, ms = 1600, sub = '') {
 }
 
 // ---------- 카메라 ----------
-const camSmooth = { ready: false, pos: new THREE.Vector3(), look: new THREE.Vector3() };
+const camSmooth = { ready: false, h: 0, off: new THREE.Vector3() };
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
-const PILOT_POS = new THREE.Vector3(0, 1.7, 7);
+const UP = new THREE.Vector3(0, 1, 0);
 
 // ---------- 속도감 ----------
-// 빨리 날수록: 화면이 넓어지고(시야각), 카메라가 살짝 뒤처짐
+// 빨리 날수록 화면이 넓어짐 (시야각)
 let fovNow = 70;
-function speedFeel(dt) {
-  const v = drone.vel.length();
-  const k = Math.min(1, v / 18);           // 0(정지) ~ 1(시속 65km 이상)
-  return { v, k };
-}
+function speedK() { return Math.min(1, drone.vel.length() / 18); } // 0(정지) ~ 1(시속 65km 이상)
 function setFov(target, dt) {
   fovNow += (target - fovNow) * (1 - Math.exp(-dt * 3));
   camera.fov = fovNow;
 }
+
+// 카메라가 바라보는 방향만 부드럽게 따라 돌게 (빙글 돌 때 어지럽지 않게)
+function smoothHeading(h, dt, rate) {
+  if (!camSmooth.ready) camSmooth.h = h;
+  let d = h - camSmooth.h;
+  d = Math.atan2(Math.sin(d), Math.cos(d));
+  camSmooth.h += d * (1 - Math.exp(-dt * rate));
+  return camSmooth.h;
+}
+// 드론 기준으로 카메라를 둘 자리(offset)를 부드럽게 옮김.
+// 드론 위치는 그대로 따라가니까, 아무리 빨리 날아도 카메라가 뒤처져서 놓치지 않음
+function placeAt(offset, dt, rate) {
+  if (!camSmooth.ready) camSmooth.off.copy(offset);
+  camSmooth.off.lerp(offset, 1 - Math.exp(-dt * rate));
+  camera.position.copy(drone.pos).add(camSmooth.off);
+  if (camera.position.y < 0.3) camera.position.y = 0.3; // 땅 밑으로 안 들어가게
+}
+// 앞(-z)·오른쪽 방향 (위에서 봤을 때)
+const fwdOf = (h, out) => out.set(-Math.sin(h), 0, -Math.cos(h));
+const rightOf = (h, out) => out.set(Math.cos(h), 0, -Math.sin(h));
+
 function updateCamera(dt, mode) {
   const cam = CAMS[camIndex].id;
   const h = drone.heading();
-  const { k } = speedFeel(dt);
+  const k = speedK();
+  camera.up.copy(UP);
+
   if (cam === 'chase') {
-    // 드론 뒤 위쪽에서 부드럽게 따라감. 빠를수록 조금 더 뒤로, 조금 더 늦게 따라옴
-    const back = 3.2 + k * 1.4, up = 1.1 - k * 0.3;
-    _a.set(Math.sin(h) * back, up, Math.cos(h) * back).add(drone.pos);
-    if (_a.y < 0.4) _a.y = 0.4;
-    _b.copy(drone.pos); _b.y += 0.25;
-    if (!camSmooth.ready) { camSmooth.pos.copy(_a); camSmooth.look.copy(_b); camSmooth.ready = true; }
-    camSmooth.pos.lerp(_a, 1 - Math.exp(-dt * (5 - k * 1.5)));
-    camSmooth.look.lerp(_b, 1 - Math.exp(-dt * 12));
-    camera.position.copy(camSmooth.pos);
-    camera.lookAt(camSmooth.look);
-    setFov(70 + k * 20, dt);
+    // 1. 뒤에서 따라가기: 드론 뒤 위쪽. 방향을 돌 때만 부드럽게 늦게 돌아옴
+    const hs = smoothHeading(h, dt, 4);
+    const back = 2.5 + k * 1.3;   // 빠를수록 살짝 밀려남 (놓치지 않을 만큼만)
+    fwdOf(hs, _a).multiplyScalar(-back);
+    _a.y = 0.8;
+    placeAt(_a, dt, 6);
+    // 날아가는 쪽을 살짝 앞서 봄 (드론이 화면 가운데 근처에 있게)
+    _b.copy(drone.vel).multiplyScalar(0.12).clampLength(0, 2).add(drone.pos);
+    _b.y += 0.3;
+    camera.lookAt(_b);
+    setFov(70 + k * 26, dt);
+  } else if (cam === 'locked') {
+    // 2. 뒤에 고정: 드론 바로 뒤에 딱 붙어 있음 → 드론이 항상 화면 같은 자리에
+    fwdOf(h, _a).multiplyScalar(-2.0);
+    _a.y = 0.6;
+    camera.position.copy(drone.pos).add(_a);
+    if (camera.position.y < 0.3) camera.position.y = 0.3;
+    fwdOf(h, _b).multiplyScalar(10).add(drone.pos);
+    _b.y = drone.pos.y + 0.2;
+    camera.lookAt(_b);
+    setFov(72 + k * 24, dt);
   } else if (cam === 'fpv') {
+    // 3. 드론 카메라
     camera.position.copy(drone.pos);
     if (mode === 'althold') {
       // 촬영 드론: 짐벌이 흔들림을 잡아줘서 수평이 유지됨
       _e.set(-8 * Math.PI / 180, h, 0, 'YXZ');
       _q.setFromEuler(_e);
       camera.quaternion.slerp(_q, camSmooth.ready ? 1 - Math.exp(-dt * 10) : 1);
-      camSmooth.ready = true;
       setFov(75 + k * 12, dt);
     } else {
       // FPV: 카메라가 몸체에 고정 (아크로는 위로 25도 들려 있음)
@@ -268,17 +373,27 @@ function updateCamera(dt, mode) {
     }
     _a.set(0, 0.03, -0.13).applyQuaternion(drone.quat);
     camera.position.add(_a);
+  } else if (cam === 'top') {
+    // 4. 위에서 보기: 드론 앞쪽이 항상 화면 위쪽. 빠를수록 조금 더 높이
+    const hs = smoothHeading(h, dt, 3);
+    _a.set(0, 9 + k * 7, 0);
+    placeAt(_a, dt, 3);
+    fwdOf(hs, camera.up);
+    camera.lookAt(drone.pos);
+    setFov(55, dt);
   } else {
-    // 조종사가 이착륙장 뒤에 서서 드론을 올려다보는 시점
-    camera.position.copy(PILOT_POS);
-    _b.copy(drone.pos);
-    if (!camSmooth.ready) { camSmooth.look.copy(_b); camSmooth.ready = true; }
-    camSmooth.look.lerp(_b, 1 - Math.exp(-dt * 8));
-    camera.lookAt(camSmooth.look);
-    // 멀어지면 조금 확대 (사람 눈이 멀리 집중하듯)
-    const d = PILOT_POS.distanceTo(drone.pos);
-    camera.fov = fovNow = THREE.MathUtils.clamp(70 - (d - 10) * 0.5, 30, 70);
+    // 5. 옆에서 보기: 드론 오른쪽에서 나란히 따라감
+    const hs = smoothHeading(h, dt, 2.5);
+    rightOf(hs, _a).multiplyScalar(3.4 + k * 1.2);
+    fwdOf(hs, _b).multiplyScalar(-0.8);
+    _a.add(_b);
+    _a.y = 0.6;
+    placeAt(_a, dt, 5);
+    _b.copy(drone.pos); _b.y += 0.1;
+    camera.lookAt(_b);
+    setFov(60 + k * 22, dt);
   }
+  camSmooth.ready = true;
   camera.updateProjectionMatrix();
 }
 
@@ -348,6 +463,14 @@ function frame(now) {
   model.animate(dt, drone.thrust / drone.maxThrust, drone.armed);
   // 드론 카메라 시점에서는 내 드론 몸체가 화면을 가리지 않게 숨김
   model.root.visible = CAMS[camIndex].id !== 'fpv';
+  topArrow.visible = CAMS[camIndex].id === 'top';
+  streaks.update(dt, CAMS[camIndex].id === 'top');
+  // 빠를수록 화면 가장자리를 살짝 어둡게 (앞으로 빨려 들어가는 느낌)
+  speedFx.style.opacity = (THREE.MathUtils.smoothstep(drone.vel.length(), 18, 21) * streaks.fade * 0.9).toFixed(3);
+  if (topArrow.visible) {
+    topArrow.position.copy(drone.pos); topArrow.position.y += 0.4;
+    topArrow.rotation.y = drone.heading();
+  }
 
   updateCamera(dt, inp.mode);
   world.follow(drone.pos);
