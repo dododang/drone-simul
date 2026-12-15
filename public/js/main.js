@@ -10,8 +10,8 @@ const params = new URLSearchParams(location.search);
 const MODE_NAMES = { althold: '촬영 모드', angle: '앵글 모드', acro: '아크로 모드' };
 const MODE_DESC = {
   althold: '손을 떼면 그 자리에 멈춰요. 스로틀이 가운데면 높이를 유지해요.',
-  angle: '손을 떼면 수평으로 돌아오지만 미끄러져 가요. 높이는 스로틀로 직접 맞춰요.',
-  acro: '손을 떼도 기운 자세 그대로예요. 수평은 직접 잡아야 해요. 묘기 비행용.',
+  angle: '손을 떼면 수평으로 돌아오지만 미끄러져 가요. 스로틀을 가운데에 두면 떠 있어요.',
+  acro: '손을 떼도 기운 자세 그대로예요. 수평은 직접 잡아야 해요. 스로틀 가운데 = 떠 있음.',
 };
 const STICK_DESC = {
   mode2: '왼쪽: 높이(스로틀)·방향 회전 / 오른쪽: 앞뒤·좌우 이동',
@@ -59,7 +59,7 @@ let controllers = 0;
 let keyboardMode = params.has('demo'); // 시험용 자동 비행 때는 연결 안내를 숨김
 let camIndex = Math.max(0, CAMS.findIndex((c) => c.id === params.get('cam')));
 
-const kb = { keys: new Set(), thr: -1, mode: 'althold', arm: false };
+const kb = { keys: new Set(), thr: -1, mode: 'althold', arm: false, hold: false };
 
 const net = connect('screen', {
   onMessage(msg) {
@@ -69,6 +69,7 @@ const net = connect('screen', {
       if (msg.name === 'reset') resetDrone();
       else if (msg.name === 'camera') nextCam();
       else if (msg.name === 'flightmode') notice(MODE_NAMES[msg.value], 4000, MODE_DESC[msg.value]);
+      else if (msg.name === 'hold') notice(msg.value ? '높이 고정' : '높이 고정 풀림', 3000, msg.value ? '지금 높이에 떠 있어요. 스로틀 위아래로 높이를 바꿀 수 있어요.' : '스로틀 가운데 = 떠 있음');
       else if (msg.name === 'stickmode') { notice(msg.value === 'mode1' ? '조종 방식: 모드 1' : '조종 방식: 모드 2', 4000, STICK_DESC[msg.value]); updateHelp(); }
     }
   },
@@ -86,7 +87,7 @@ function updateConn() {
 function updateHelp() {
   const usingKb = keyboardMode && controllers === 0;
   $('help').innerHTML = usingKb
-    ? '<b>스페이스</b> 시동 · <b>W/S</b> 스로틀 · <b>A/D</b> 방향 회전 · <b>방향키</b> 앞뒤/좌우 · <b>M</b> 모드 · <b>C</b> 시점 · <b>R</b> 처음으로'
+    ? '<b>스페이스</b> 시동 · <b>W/S</b> 스로틀 · <b>A/D</b> 방향 회전 · <b>방향키</b> 앞뒤/좌우 · <b>M</b> 모드 · <b>H</b> 높이 고정 · <b>C</b> 시점 · <b>R</b> 처음으로'
     : `휴대폰에서 <b>시동</b>을 누르고 ${remote && remote.stickMode === 'mode1' ? '오른쪽' : '왼쪽'} 스틱을 위로 올리면 떠요 · <b>시점</b> 버튼으로 카메라 바꾸기 · <b>리셋</b>으로 처음 자리로`;
 }
 
@@ -111,14 +112,20 @@ window.addEventListener('keydown', (e) => {
   kb.keys.add(k);
   if (e.repeat) return;
   if (k === ' ') {
-    if (kb.arm) kb.arm = false;
+    if (kb.arm) { kb.arm = false; kb.hold = false; }
     else if (kb.mode === 'althold' || kb.thr <= -0.9) kb.arm = true;
     else notice('스로틀을 끝까지 내려야 시동이 걸려요 (S키)');
     e.preventDefault();
   } else if (k === 'm') {
     const ids = Object.keys(MODE_NAMES);
     kb.mode = ids[(ids.indexOf(kb.mode) + 1) % ids.length];
+    if (kb.mode === 'althold') kb.hold = false;
     notice(MODE_NAMES[kb.mode], 4000, MODE_DESC[kb.mode]);
+  } else if (k === 'h' && kb.mode !== 'althold' && kb.arm) {
+    // H: 높이 고정 켜고 끄기 (풀면 스로틀은 가운데 = 떠 있음)
+    kb.hold = !kb.hold;
+    kb.thr = 0;
+    notice(kb.hold ? '높이 고정' : '높이 고정 풀림', 2500);
   } else if (k === 'c') nextCam();
   else if (k === 'r') { resetDrone(); kb.arm = false; kb.thr = -1; }
   if (k.startsWith('arrow')) e.preventDefault();
@@ -130,12 +137,12 @@ function keyboardInput(dt) {
   const on = (k) => kb.keys.has(k) ? 1 : 0;
   const thrKey = on('w') - on('s');
   let ly;
-  if (kb.mode === 'althold') ly = thrKey;
+  if (kb.mode === 'althold' || kb.hold) ly = thrKey;
   else { kb.thr = Math.max(-1, Math.min(1, kb.thr + thrKey * dt * 0.9)); ly = kb.thr; }
   return {
     lx: on('d') - on('a'), ly,
     rx: on('arrowright') - on('arrowleft'), ry: on('arrowup') - on('arrowdown'),
-    arm: kb.arm, mode: kb.mode,
+    arm: kb.arm, mode: kb.mode, hold: kb.hold,
   };
 }
 
@@ -278,7 +285,7 @@ function updateCamera(dt, mode) {
 // ---------- 화면 정보 ----------
 let hudT = 0;
 function updateHud(inp) {
-  $('mode').textContent = MODE_NAMES[inp.mode] || inp.mode;
+  $('mode').textContent = (MODE_NAMES[inp.mode] || inp.mode) + (inp.hold && inp.mode !== 'althold' ? ' · 높이 고정' : '');
   const armEl = $('arm');
   armEl.textContent = drone.armed ? '시동 켜짐' : '시동 꺼짐';
   armEl.className = 'chip ' + (drone.armed ? 'armed' : 'off');

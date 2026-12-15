@@ -21,12 +21,14 @@ export const DEFAULT_PARAMS = {
   dragLinear: 0.06,        // 공기 저항 (느릴 때)
   dragQuad: 0.017,         // 공기 저항 (빠를 때, 속도 제곱)
   angularDrag: 0.004,
+  inflowLoss: 0.07,        // 오르내리는 속도 1m/s당 프로펠러 힘이 7%씩 변함
   // 앵글 모드
   maxAngle: 40 * DEG,
+  throttleExpo: 0.55,      // 스로틀 가운데 완만한 정도 (0 = 직선, 1 = 아주 완만)
   angleGain: 9,
   // 아크로 모드 (FPV)
-  acroRate: 670 * DEG,
-  acroExpo: 0.45,
+  acroRate: 420 * DEG,      // 스틱 끝까지 밀었을 때 1초에 도는 각도
+  acroExpo: 0.6,           // 가운데 근처를 부드럽게 (클수록 살짝 밀 때 덜 돎)
   // 공통
   yawRate: 200 * DEG,
   rateGain: new Vector3(28, 14, 28),
@@ -71,6 +73,19 @@ export class Drone {
   get maxThrust() { return this.p.mass * G * this.p.twr; }
   get hoverThrottle() { return 1 / this.p.twr; }
 
+  // 스로틀 곡선 (앵글·아크로 모드)
+  //  A. 스틱 가운데 = 딱 떠 있는 힘 (실제 조종사들이 쓰는 '스로틀 미드' 설정)
+  //  B. 가운데 근처는 완만하게 → 스틱을 크게 움직여도 높이가 조금만 변해서 미세 조절이 쉬움
+  //     (끝까지 올리면 최대 힘, 끝까지 내리면 0 은 그대로)
+  // ly: -1 ~ 1  →  0 ~ 1
+  throttleCurve(ly) {
+    const y = clamp(ly, -1, 1);
+    const e = this.p.throttleExpo;
+    const c = y * (1 - e) + y * y * y * e;
+    const mid = this.hoverThrottle;
+    return c >= 0 ? mid + c * (1 - mid) : mid + c * mid;
+  }
+
   reset(pos = this.spawn, heading = this.spawnHeading) {
     this.pos.copy(pos);
     this.pos.y = Math.max(this.pos.y, this.p.footHeight);
@@ -108,6 +123,27 @@ export class Drone {
     return out;
   }
 
+  // 높이 잡기 (촬영 모드, 그리고 앵글·아크로 모드의 '높이 고정')
+  //  스틱 위아래 = 오르내리는 속도, 손 떼면 그 높이에 멈춤
+  _holdHeight(lyRaw) {
+    const P = this.p;
+    if (!this._holdPrev) this.holdY = this.pos.y; // 방금 켜졌으면 지금 높이를 기억
+    this._holdOn = true;
+    const ly = Math.abs(lyRaw) < 0.06 ? 0 : lyRaw;
+    let vzT;
+    if (ly !== 0) {
+      vzT = ly > 0 ? ly * P.camMaxClimb : ly * P.camMaxDescent;
+      this.holdY = this.pos.y + this.vel.y * 0.35; // 손 뗐을 때 멈출 자리 (조금 앞서 잡아서 출렁임 줄임)
+    } else {
+      vzT = clamp((this.holdY - this.pos.y) * 1.5, -P.camMaxDescent, P.camMaxClimb);
+    }
+    const az = (vzT - this.vel.y) * 4.5;
+    const cosT = Math.max(0.5, Math.cos(this.tilt()));
+    // 땅에 있을 때 스틱을 안 올리면 뜨지 않음
+    if (this.onGround && ly <= 0.1) { this.holdY = this.pos.y; return 0; }
+    return (P.mass * (G + az)) / cosT;
+  }
+
   // 조종기 입력 → 추력과 회전 힘 명령
   // input: { lx, ly, rx, ry, mode }  (각 -1 ~ 1)
   _controller(input) {
@@ -118,14 +154,14 @@ export class Drone {
     if (input.mode === 'acro') {
       rateTarget.set(
         -expo(input.ry, P.acroExpo) * P.acroRate,
-        -expo(input.lx, P.acroExpo) * P.yawRate * 1.6,
+        -expo(input.lx, P.acroExpo) * P.yawRate,
         -expo(input.rx, P.acroExpo) * P.acroRate,
       );
-      thrustCmd = ((input.ly + 1) / 2) * this.maxThrust;
+      thrustCmd = input.hold ? this._holdHeight(input.ly) : this.throttleCurve(input.ly) * this.maxThrust;
     } else if (input.mode === 'angle') {
       this._angleTarget(-input.ry * P.maxAngle, -input.rx * P.maxAngle, rateTarget);
       rateTarget.y = -expo(input.lx, 0.2) * P.yawRate;
-      thrustCmd = ((input.ly + 1) / 2) * this.maxThrust;
+      thrustCmd = input.hold ? this._holdHeight(input.ly) : this.throttleCurve(input.ly) * this.maxThrust;
     } else {
       // 촬영 모드: 스틱 = 원하는 속도. 손 떼면 그 자리에 멈춤.
       const h = this.heading();
@@ -148,14 +184,7 @@ export class Drone {
       const roll = clamp(-Math.atan2(aR, G), -P.camMaxTilt, P.camMaxTilt);
       this._angleTarget(pitch, roll, rateTarget);
       rateTarget.y = -boost(input.lx) * P.camYawRate;
-      // 높이: 스틱 위아래 = 오르내리는 속도
-      const ly = Math.abs(input.ly) < 0.06 ? 0 : input.ly;
-      const vzT = ly > 0 ? ly * P.camMaxClimb : ly * P.camMaxDescent;
-      const az2 = (vzT - this.vel.y) * 4.5;
-      const cosT = Math.max(0.5, Math.cos(this.tilt()));
-      thrustCmd = (P.mass * (G + az2)) / cosT;
-      // 땅에 있을 때 스틱을 안 올리면 뜨지 않음
-      if (this.onGround && ly <= 0.1) thrustCmd = 0;
+      thrustCmd = this._holdHeight(input.ly);
     }
 
     // 회전 속도 목표 → 회전 힘 (몸체 기준)
@@ -175,6 +204,9 @@ export class Drone {
     const P = this.p;
     let thrustCmd = 0;
     const torqueCmd = _v.set(0, 0, 0);
+    // 높이 잡기가 이번에 새로 켜졌는지 알기 위해 지난번 상태를 기억
+    this._holdPrev = this.armed && this._holdOn;
+    this._holdOn = false;
     if (this.armed) {
       const c = this._controller(input);
       thrustCmd = c.thrustCmd;
@@ -189,7 +221,12 @@ export class Drone {
     this.torque.lerp(torqueCmd, k);
 
     // ----- 이동 -----
-    _f.set(0, this.thrust, 0).applyQuaternion(this.quat); // 추력은 몸체 위쪽으로
+    // 프로펠러 쪽으로 들어오는 바람: 위로 올라가는 중엔 힘이 약해지고, 내려가는 중엔 세짐
+    // (실제 프로펠러의 성질. 이 덕분에 스로틀을 떠 있는 위치에 두면 금방 멈춤)
+    _up.set(0, 1, 0).applyQuaternion(this.quat);
+    const axial = this.vel.y * Math.max(0, _up.y); // 위아래 속도만 (앞으로 날 때는 영향 없음)
+    const inflow = clamp(1 - P.inflowLoss * axial, 0.6, 1.25);
+    _f.copy(_up).multiplyScalar(this.thrust * inflow); // 추력은 몸체 위쪽으로
     _f.y -= P.mass * G;
     const speed = this.vel.length();
     _f.addScaledVector(this.vel, -(P.dragLinear + P.dragQuad * speed));

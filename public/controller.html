@@ -63,6 +63,10 @@
   #arm { min-width: 110px; padding: 14px 20px; font-size: 16px; border-width: 2px; }
   #arm.on { background: var(--danger); border-color: var(--danger); color: #fff; }
   #stage.rot .top { padding-right: 56px; }
+  /* 높이 고정: 앵글·아크로 모드에서만 보임 */
+  #hold { display: none; }
+  #hold.show { display: inline-block; }
+  #hold.on { background: rgba(61,220,151,0.18); border-color: var(--accent); color: var(--accent); }
   #flight { color: var(--accent); border-color: rgba(61,220,151,.45); }
 
   .toast {
@@ -132,6 +136,7 @@
 
   <div id="center">
     <button id="arm">시동</button>
+    <button id="hold">높이 고정</button>
     <button id="reset">리셋</button>
   </div>
 
@@ -184,7 +189,7 @@
         </button>
         <button class="card" data-flight="angle">
           <div class="t">앵글 모드</div>
-          <div class="d"><b>손을 떼면 수평으로 돌아오지만, 멈추지는 않아요.</b> 가던 방향으로 미끄러져 가요. 높이도 스스로 유지하지 않아서 스로틀로 직접 맞춰야 해요 (손을 떼도 스로틀은 그 자리에 남아요). 기울기는 35도까지만 돼요.</div>
+          <div class="d"><b>손을 떼면 수평으로 돌아오지만, 멈추지는 않아요.</b> 가던 방향으로 미끄러져 가요. 높이도 직접 맞춰야 하는데, <b>스로틀을 가운데(뜸 표시)에 두면 떠 있어요.</b> 손을 떼도 스로틀은 그 자리에 남아요. 기울기는 35도까지만 돼요.</div>
           <div class="level">난이도 ★★☆</div>
         </button>
         <button class="card" data-flight="acro">

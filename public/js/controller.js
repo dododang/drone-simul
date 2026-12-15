@@ -27,9 +27,11 @@ const state = {
   // 처음엔 비어 있음 → 고르는 창 띄움 (시험용: 주소 끝에 ?stick=mode1)
   stickMode: new URLSearchParams(location.search).get('stick') || load('stickMode', ''),
   rtt: 0,
+  hold: false,                            // 앵글·아크로 모드의 '높이 고정'
 };
 if (!FLIGHT_NAMES[state.flight]) state.flight = 'althold';
-const throttleSprings = () => state.flight === 'althold';
+// 스로틀이 가운데로 돌아가는 경우: 촬영 모드, 또는 높이 고정 중 (가운데 = 그 높이 유지)
+const throttleSprings = () => state.flight === 'althold' || state.hold;
 const throttleSide = () => (state.stickMode === 'mode1' ? 'R' : 'L');
 const pitchSide = () => (state.stickMode === 'mode1' ? 'L' : 'R');
 const thr = () => state[throttleSide()].y;
@@ -150,7 +152,38 @@ function setArm(on) {
   state.arm = on;
   armBtn.classList.toggle('on', on);
   armBtn.textContent = on ? '시동 끄기' : '시동';
+  if (!on && state.hold) {
+    // 시동을 끄면 높이 고정도 풀고, 스로틀은 바닥으로 (다시 시동 걸 때 바로 걸리게)
+    state.hold = false;
+    holdBtn.classList.remove('on');
+    holdBtn.textContent = '높이 고정';
+    if (sticks[throttleSide()].pointerId === null && !throttleSprings()) setThr(-1);
+  }
 }
+
+// ---------- 높이 고정 (앵글·아크로 모드) ----------
+// 스로틀로 원하는 높이까지 올린 뒤 누르면 그 높이에 딱 떠 있음.
+// 고정 중에는 스로틀 스틱이 가운데로 돌아오고, 위/아래로 밀면 오르내리고 손 떼면 다시 멈춤.
+// 풀면 스로틀은 가운데(= 떠 있는 힘)에 있어서 갑자기 뜨거나 떨어지지 않음.
+const holdBtn = document.getElementById('hold');
+function setHold(on) {
+  state.hold = on;
+  holdBtn.classList.toggle('on', on);
+  holdBtn.textContent = on ? '높이 고정 중' : '높이 고정';
+  if (sticks[throttleSide()].pointerId === null) setThr(0);
+}
+function updateHoldBtn() { holdBtn.classList.toggle('show', state.flight !== 'althold'); }
+holdBtn.addEventListener('tap', () => {
+  if (!state.arm) {
+    toast('시동을 켜고 떠 있을 때 쓸 수 있어요');
+    buzz([30, 40, 30]);
+    return;
+  }
+  setHold(!state.hold);
+  net.send({ type: 'button', name: 'hold', value: state.hold });
+  toast(state.hold ? '지금 높이에 고정했어요 · 스로틀 위아래로 높이 조절' : '높이 고정을 풀었어요 · 스로틀 가운데 = 떠 있음', 2400);
+  buzz(state.hold ? 30 : 15);
+});
 armBtn.addEventListener('tap', () => {
   if (state.arm) { setArm(false); buzz(20); return; }
   // 실제 드론처럼, 스로틀을 끝까지 내려야 시동이 걸림 (촬영 모드는 가운데 이하면 됨)
@@ -212,7 +245,9 @@ function applyFlight(id) {
   state.flight = id;
   save('flightMode', id);
   flightBtn.textContent = FLIGHT_NAMES[id];
+  updateHoldBtn();
   if (before === id) return;
+  if (id === 'althold' && state.hold) setHold(false); // 촬영 모드는 원래 높이를 잡아줌
   const held = sticks[throttleSide()].pointerId !== null;
   if (throttleSprings()) { if (!held) setThr(0); }          // 높이 유지 = 가운데
   else if (!state.arm && !held) setThr(-1);                  // 땅에 있을 때는 바닥으로
@@ -350,6 +385,7 @@ layout();
 
 // ---------- 처음 설정 ----------
 flightBtn.textContent = FLIGHT_NAMES[state.flight];
+updateHoldBtn();
 if (state.stickMode) applyStickMode(state.stickMode);
 else { stickBtn.textContent = '모드 2'; openSheet(stickSheet); }
 if (throttleSprings()) setThr(0);
@@ -363,7 +399,7 @@ setInterval(() => {
   net.send({
     type: 'input', seq: seq++,
     lx: r3(state.L.x), ly: r3(thr()), rx: r3(state.R.x), ry: r3(P.y),
-    arm: state.arm, mode: state.flight, stickMode: state.stickMode || 'mode2', rtt: state.rtt,
+    arm: state.arm, mode: state.flight, hold: state.hold && state.flight !== 'althold', stickMode: state.stickMode || 'mode2', rtt: state.rtt,
   });
 }, 1000 / 60);
 
@@ -447,7 +483,6 @@ function drawStick(side) {
 function drawThrottleBar() {
   const side = throttleSide();
   const s = sticks[side];
-  // 스로틀 막대는 스틱 바깥쪽에 (모드 2는 왼쪽, 모드 1은 오른쪽)
   // 스로틀 막대는 스틱 안쪽(화면 가운데 쪽)에 (모드 2는 왼쪽 스틱 오른편, 모드 1은 오른쪽 스틱 왼편)
   const x = side === 'L' ? s.cx + R + 14 : s.cx - R - 22;
   const top = s.cy - R, h = R * 2;
@@ -463,15 +498,26 @@ function drawThrottleBar() {
     ctx.fillRect(x, Math.min(y0, y1), 8, Math.max(2, Math.abs(y1 - y0)));
   } else {
     const t = (v + 1) / 2;
-    roundRect(x, top + h * (1 - t), 8, Math.max(2, h * t), 4);
-    ctx.fill();
+    // 아주 짧을 때는 둥근 모서리를 그리면 모양이 깨져서 그냥 네모로
+    if (h * t >= 8) { roundRect(x, top + h * (1 - t), 8, h * t, 4); ctx.fill(); }
+    else ctx.fillRect(x, top + h - 2, 8, 2);
+    // 가운데 = 떠 있는 곳 표시 (앵글·아크로 모드는 스로틀 가운데에서 딱 떠 있도록 맞춰져 있음)
+    const ym = top + h / 2;
+    ctx.fillStyle = '#ffb020';
+    ctx.fillRect(x - 5, ym - 1, 18, 2);
+    ctx.font = `10px ${FONT}`;
+    ctx.textAlign = side === 'L' ? 'left' : 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('뜸', side === 'L' ? x + 16 : x - 8, ym);
+    ctx.textBaseline = 'alphabetic';
   }
   ctx.fillStyle = '#8b98a5';
   ctx.font = `11px ${FONT}`;
   ctx.textAlign = 'center';
+  // 지금 스틱이 어떤 상태인지 (가운데 근처는 '떠 있음')
   const label = throttleSprings()
     ? (v > 0.05 ? '상승' : v < -0.05 ? '하강' : '유지')
-    : Math.round((v + 1) * 50) + '%';
+    : (v <= -0.9 ? '끝까지 내림' : v > 0.08 ? '올라감' : v < -0.08 ? '내려감' : '떠 있음');
   ctx.fillText(label, x + 4, top - 10);
 }
 
