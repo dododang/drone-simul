@@ -110,27 +110,28 @@
   #home { position: fixed; inset: 0; display: flex; overflow: hidden; }
   #homeView { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   #home .hshade { position: absolute; inset: 0; pointer-events: none;
-    background: linear-gradient(90deg, rgba(6,9,13,0.92) 0, rgba(6,9,13,0.75) 300px, rgba(6,9,13,0.15) 62%, rgba(6,9,13,0.55) 100%); }
-  #home .hside { position: relative; z-index: 2; width: 300px; flex: none; padding: 28px 22px; display: flex; flex-direction: column; gap: 18px; }
-  #home .brand { display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; }
+    background: radial-gradient(ellipse 60% 75% at 50% 50%, rgba(6,9,13,0.78) 0, rgba(6,9,13,0.55) 60%, rgba(6,9,13,0.3) 100%); }
+  #home .brand { position: absolute; top: 24px; left: 26px; z-index: 3; display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; }
+  #home .gear { position: absolute; top: 22px; right: 26px; z-index: 3; display: flex; align-items: center; gap: 8px; padding: 10px 16px 10px 12px;
+    border-radius: 14px; border: 1px solid var(--line); background: var(--panel); backdrop-filter: blur(6px); color: var(--text);
+    font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; transition: background .15s, border-color .15s; }
+  #home .gear:hover { background: rgba(61,220,151,0.12); border-color: rgba(61,220,151,0.5); }
+  #home .gear svg { transition: transform .4s; } #home .gear:hover svg { transform: rotate(90deg); }
   #home .logo { width: 40px; height: 40px; border-radius: 12px; background:
     radial-gradient(circle at 25% 25%, #fff 0 3px, transparent 4px), radial-gradient(circle at 75% 25%, #fff 0 3px, transparent 4px),
     radial-gradient(circle at 25% 75%, #fff 0 3px, transparent 4px), radial-gradient(circle at 75% 75%, #fff 0 3px, transparent 4px),
     linear-gradient(135deg, #3ddc97, #1f8bff); }
   #home .t1 { font-size: 20px; font-weight: 800; }
   #home .t2 { font-size: 12px; color: var(--dim); }
-  #hnav { display: flex; flex-direction: column; gap: 6px; }
-  #hnav button { text-align: left; padding: 11px 14px; border-radius: 12px; border: 1px solid transparent; background: transparent;
-    color: var(--text); font: inherit; cursor: pointer; display: flex; flex-direction: column; gap: 2px; }
-  #hnav button:hover { background: rgba(255,255,255,0.06); }
-  #hnav button.sel { background: rgba(61,220,151,0.12); border-color: rgba(61,220,151,0.5); }
-  #hnav .n { font-size: 15px; font-weight: 700; }
-  #hnav .d { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #home button.big, #pause button.big { margin-top: auto; padding: 16px; border-radius: 14px; border: 0; cursor: pointer; font: inherit; font-size: 18px;
     font-weight: 800; color: #062014; background: linear-gradient(135deg, #3ddc97, #2bc6c0); box-shadow: 0 8px 30px rgba(61,220,151,0.3); }
   #home button.big:hover { filter: brightness(1.08); }
   #home button.big span { font-size: 11px; font-weight: 700; opacity: 0.6; margin-left: 6px; }
-  #home .hmain { position: relative; z-index: 2; flex: 1; padding: 28px 28px 28px 8px; overflow-y: auto; }
+  #home .hmain { position: relative; z-index: 2; flex: 1; padding: 90px 24px 28px; overflow-y: auto; display: flex; }
+  #home .hcenter { width: min(640px, 100%); margin: auto; display: flex; flex-direction: column; gap: 22px; }
+  #home .hcenter .hpanel h2, #home .hcenter .hpanel .lead { text-align: center; }
+  #home .hcenter button.big { width: 100%; margin-top: 0; }
+  #home .hcenter .hpanel { max-width: none; }
   #home .hpanel { max-width: 600px; }
   #home h2 { margin: 6px 0 4px; font-size: 24px; }
   #home .lead { color: var(--dim); font-size: 13px; margin: 0 0 18px; line-height: 1.6; }
@@ -274,15 +275,9 @@
 <div id="home">
   <canvas id="homeView"></canvas>
   <div class="hshade"></div>
-  <aside class="hside">
-    <div class="brand" id="hBrand" title="새로고침" onclick="location.reload()"><div class="logo"></div><div><div class="t1">드론 시뮬레이터</div><div class="t2">PC + 휴대폰 조종기</div></div></div>
-    <nav id="hnav">
-      <button data-tab="start" class="sel"><span class="n">시작</span><span class="d">맵 · 드론 · 시점 · 조종 장치</span></button>
-      <button data-tab="settings"><span class="n">설정</span><span class="d" id="sumSettings"></span></button>
-    </nav>
-    <button id="hStart" class="big">게임 시작 <span>Enter</span></button>
-  </aside>
-  <main class="hmain" id="hmain"></main>
+  <div class="brand" id="hBrand" title="새로고침" onclick="location.reload()"><div class="logo"></div><div><div class="t1">드론 시뮬레이터</div><div class="t2">PC + 휴대폰 조종기</div></div></div>
+  <button id="hGear" class="gear" title="설정"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>설정</span></button>
+  <main class="hmain"><div class="hcenter"><div id="hmain"></div><button id="hStart" class="big">게임 시작 <span>Enter</span></button></div></main>
 </div>
 
 <!-- ================= 게임 화면 ================= -->

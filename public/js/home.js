@@ -40,13 +40,12 @@ const DEVICES = {
   gamepad: { name: '게임패드', desc: '엑스박스·플레이스테이션 패드를 PC에 꽂거나 블루투스로 연결해요.' },
 };
 
-// ---------- 왼쪽 메뉴 요약 ----------
+// ---------- 설정 버튼 안내 (마우스를 올리면) ----------
 function updateSummary() {
-  $('sumSettings').textContent = FLIGHT_MODES[S.flightMode].name + ' · ' + (S.stickMode === 'mode1' ? '모드 2' : '모드 1') + ' · 감도 · 소리';
+  $('hGear').title = '설정 · ' + FLIGHT_MODES[S.flightMode].name + ' · ' + (S.stickMode === 'mode1' ? '모드 2' : '모드 1') + ' · 감도 · 소리';
 }
 
 // ---------- 화면(탭) 그리기 ----------
-let tab = 'start';
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function card({ key, sel, title, tags = [], warn = [], desc, thumb, img, extra = '' }) {
   return `<button class="card${sel ? ' sel' : ''}" data-key="${esc(key)}">
@@ -78,11 +77,10 @@ const stickCards = () => `<div class="stickCards" data-seg="stickMode">${STICK_C
     <div class="d">${c.d}</div></button>`).join('')}</div>`;
 const FMT = { sens: (v) => Math.round(v * 100) + '%', expo: (v) => Math.round(v * 100) + '%', volume: (v) => Math.round(v * 100) + '%' };
 
-// 본 화면(tab: 시작·설정) 위에, 고를 때는 선택 창(modal: 맵·드론·시점·조종 장치)을 하나 더 띄움
+// 가운데에 시작 화면, 고를 때는 선택 창(modal: 맵·드론·시점·조종 장치·설정)을 하나 더 띄움
 let modal = null;
 function render() {
-  document.querySelectorAll('#hnav button').forEach((b) => b.classList.toggle('sel', b.dataset.tab === tab));
-  $('hmain').innerHTML = panelHtml(tab);
+  $('hmain').innerHTML = panelHtml('start');
   bind($('hmain'));
   renderModal();
 }
@@ -121,7 +119,7 @@ function panelHtml(t) {
   if (t === 'start') {
     const d = DRONES[S.drone];
     h = `<div class="hpanel"><h2>날아 볼까요?</h2>
-      <p class="lead">아래 내용으로 시작해요. 바꾸고 싶은 칸을 누르면 바로 고를 수 있어요.<br>지금 비행 모드: <b>${esc(FLIGHT_MODES[S.flightMode].name)}</b> (설정에서 바꿔요). 게임 중에는 <kbd>Esc</kbd>로 메뉴를 열 수 있어요.</p>
+      <p class="lead">아래 내용으로 시작해요. 바꾸고 싶은 칸을 누르면 바로 고를 수 있어요.<br>지금 비행 모드: <b>${esc(FLIGHT_MODES[S.flightMode].name)}</b> (오른쪽 위 <b>설정</b>에서 바꿔요). 게임 중에는 <kbd>Esc</kbd>로 메뉴를 열 수 있어요.</p>
       <div class="summary">
         <button class="card" data-go="map"><div class="k">맵</div><div class="v">${esc(mapName(S.map))}</div></button>
         <button class="card" data-go="drone"><div class="k">드론</div><div class="v">${esc(d.name)}</div></button>
@@ -250,7 +248,7 @@ function bind(root) {
   });
 }
 
-document.querySelectorAll('#hnav button').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; modal = null; render(); }));
+$('hGear').addEventListener('click', () => openModal('settings'));
 
 // ---------- 게임 시작 ----------
 function start() {
@@ -260,7 +258,7 @@ function start() {
 $('hStart').addEventListener('click', start);
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !modal && !(e.target instanceof HTMLInputElement)) start();
-  if (e.key === 'Escape') { if (modal) closeModal(); else { tab = 'start'; render(); } }
+  if (e.key === 'Escape' && modal) closeModal();
 });
 // 게임패드: A 버튼 = 게임 시작, 연결 상태 표시
 let padPrev = false;
@@ -411,8 +409,8 @@ function resize() {
   const w = window.innerWidth, h = window.innerHeight;
   renderer.setSize(w, h, false);
   camera.aspect = w / h;
-  // 왼쪽 메뉴를 피해서 드론이 오른쪽에 보이게
-  camera.setViewOffset(w, h, -w * 0.22, 0, w, h);
+  // 가운데 시작 화면을 피해서 드론이 오른쪽에 보이게
+  camera.setViewOffset(w, h, -w * 0.34, 0, w, h);
   camera.updateProjectionMatrix();
 }
 window.addEventListener('resize', () => { resize(); if (modal === 'drone') prev.resize(); });
