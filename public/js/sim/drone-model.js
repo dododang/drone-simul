@@ -119,7 +119,7 @@ export function buildDroneModel(renderer = null, type = 'sky') {
       ant.add(tip);
       body.add(ant);
     }
-    footHeight = 0.2 * bs;
+    footHeight = 0.21 * bs; // 다리 끝 공(0.195 + 0.014)까지
     armStart = 0.08 * bs;
     armY = 0.03 * bs;
     fpvOffset.set(0, -0.02 * bs, -(L / 2 + 0.08));
@@ -154,7 +154,7 @@ export function buildDroneModel(renderer = null, type = 'sky') {
     ant.position.set(0, 0.06, 0.1);
     ant.rotation.x = 0.9;
     body.add(ant);
-    footHeight = 0.035;
+    footHeight = 0.045; // 모터 아래 LED 줄까지 땅에 안 닿게
     armStart = 0.03;
     armY = 0.004;
     fpvOffset.set(0, 0.02, -0.11);

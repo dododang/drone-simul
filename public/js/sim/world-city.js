@@ -219,7 +219,8 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
     const fx = (x - X0) / CELL, fz = (z - Z0) / CELL;
     const i = Math.floor(fx), j = Math.floor(fz), ax = fx - i, az = fz - j;
     const a = hAt(i, j), b = hAt(i + 1, j), c = hAt(i, j + 1), d = hAt(i + 1, j + 1);
-    return (a * (1 - ax) + b * ax) * (1 - az) + (c * (1 - ax) + d * ax) * az;
+    // 아래 지형 그물과 똑같이 삼각형 두 개(대각선 b–c)로 나눠서 계산 (비탈에서 땅 속에 묻히지 않게)
+    return ax + az <= 1 ? a + (b - a) * ax + (c - a) * az : d + (c - d) * (1 - ax) + (b - d) * (1 - az);
   }
 
   // ---------- 지형 ----------
@@ -310,6 +311,46 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
   addGroundDetail(terrainMat, ground.detail); // 땅에 가까이에서만 보이는 고운 무늬
   if (!sat) { streams.receiveShadow = true; scene.add(streams); } // 물길 (위성사진 맵은 사진에 있음)
 
+  // 경사지붕(네모 건물): 처마를 조금 내고, 긴 쪽 방향으로 용마루 → 면 목록 [[점들], 처마 끝 ax, az, bx, bz]
+  function hipRoofFaces(p, eave) {
+    const P = [];
+    const cx = (p[0] + p[2] + p[4] + p[6]) / 4, cz = (p[1] + p[3] + p[5] + p[7]) / 4;
+    for (let k = 0; k < 4; k++) {
+      const x = p[k * 2], z = p[k * 2 + 1], dx = x - cx, dz = z - cz, l = Math.hypot(dx, dz) || 1;
+      P.push([x + dx / l * 0.7, z + dz / l * 0.7]);
+    }
+    const len = (a, b) => Math.hypot(P[b][0] - P[a][0], P[b][1] - P[a][1]);
+    const ab = len(0, 1), bc = len(1, 2);
+    const long = ab >= bc;
+    const L = (long ? ab : bc) / 2, Wd = (long ? bc : ab) / 2;
+    const ux = long ? (P[1][0] - P[0][0]) / ab : (P[2][0] - P[1][0]) / bc;
+    const uz = long ? (P[1][1] - P[0][1]) / ab : (P[2][1] - P[1][1]) / bc;
+    const rl = Math.max(0, L - Wd);
+    const ridgeY = eave + Wd * 0.62;
+    const R1 = [cx - ux * rl, ridgeY, cz - uz * rl], R2 = [cx + ux * rl, ridgeY, cz + uz * rl];
+    const Y = (q) => [q[0], eave, q[1]];
+    const F = [];
+    const A = Y(P[0]), B = Y(P[1]), C = Y(P[2]), D = Y(P[3]);
+    if (long) {
+      F.push([[A, B, R2, R1], A[0], A[2], B[0], B[2]]);
+      F.push([[B, C, R2], B[0], B[2], C[0], C[2]]);
+      F.push([[C, D, R1, R2], C[0], C[2], D[0], D[2]]);
+      F.push([[D, A, R1], D[0], D[2], A[0], A[2]]);
+    } else {
+      F.push([[A, B, R1], A[0], A[2], B[0], B[2]]);
+      F.push([[B, C, R2, R1], B[0], B[2], C[0], C[2]]);
+      F.push([[C, D, R2], C[0], C[2], D[0], D[2]]);
+      F.push([[D, A, R1, R2], D[0], D[2], A[0], A[2]]);
+    }
+    return F;
+  }
+  // 드론 바닥용: 같은 면들을 그릴 때처럼 부채꼴 삼각형으로 [x1,y1,z1, x2,y2,z2, x3,y3,z3]
+  function hipRoofTris(p, eave) {
+    const out = [];
+    for (const [pts] of hipRoofFaces(p, eave)) for (let k = 1; k + 1 < pts.length; k++) out.push([...pts[0], ...pts[k], ...pts[k + 1]]);
+    return out;
+  }
+
   // ---------- 건물 (위성사진 맵: 실제 건물 + 용도별 벽 + 위성사진 옥상) ----------
   function buildStyled() {
     const fac = makeFacades(maxAniso);
@@ -354,35 +395,7 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
       for (let k = 1; k + 1 < pts.length; k++) pitched.idx.push(s, s + k, s + k + 1);
     }
     function hipRoof(p, eave) {
-      // 네모 건물: 처마를 조금 내고, 긴 쪽 방향으로 용마루
-      const P = [];
-      const cx = (p[0] + p[2] + p[4] + p[6]) / 4, cz = (p[1] + p[3] + p[5] + p[7]) / 4;
-      for (let k = 0; k < 4; k++) {
-        const x = p[k * 2], z = p[k * 2 + 1], dx = x - cx, dz = z - cz, l = Math.hypot(dx, dz) || 1;
-        P.push([x + dx / l * 0.7, z + dz / l * 0.7]);
-      }
-      const len = (a, b) => Math.hypot(P[b][0] - P[a][0], P[b][1] - P[a][1]);
-      const ab = len(0, 1), bc = len(1, 2);
-      const long = ab >= bc;
-      const L = (long ? ab : bc) / 2, Wd = (long ? bc : ab) / 2;
-      const ux = long ? (P[1][0] - P[0][0]) / ab : (P[2][0] - P[1][0]) / bc;
-      const uz = long ? (P[1][1] - P[0][1]) / ab : (P[2][1] - P[1][1]) / bc;
-      const rl = Math.max(0, L - Wd);
-      const ridgeY = eave + Wd * 0.62;
-      const R1 = [cx - ux * rl, ridgeY, cz - uz * rl], R2 = [cx + ux * rl, ridgeY, cz + uz * rl];
-      const Y = (q) => [q[0], eave, q[1]];
-      const A = Y(P[0]), B = Y(P[1]), C = Y(P[2]), D = Y(P[3]);
-      if (long) {
-        roofFace([A, B, R2, R1], A[0], A[2], B[0], B[2]);
-        roofFace([B, C, R2], B[0], B[2], C[0], C[2]);
-        roofFace([C, D, R1, R2], C[0], C[2], D[0], D[2]);
-        roofFace([D, A, R1], D[0], D[2], A[0], A[2]);
-      } else {
-        roofFace([A, B, R1], A[0], A[2], B[0], B[2]);
-        roofFace([B, C, R2, R1], B[0], B[2], C[0], C[2]);
-        roofFace([C, D, R2], C[0], C[2], D[0], D[2]);
-        roofFace([D, A, R1, R2], D[0], D[2], A[0], A[2]);
-      }
+      for (const [pts, ax, az, bx, bz] of hipRoofFaces(p, eave)) roofFace(pts, ax, az, bx, bz);
     }
     for (const b of data.buildings) {
       const p = b.p, n = p.length / 2, top = b.t, base = b.b;
@@ -600,11 +613,13 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
 
   // ---------- 이착륙장 (출발점) ----------
   const sp = data.spawn;
-  const spawn = { x: sp.x, y: groundAt(sp.x, sp.z), z: sp.z };
+  // 이착륙장 원판은 땅보다 6cm 위에 깔림 → 드론도 그 위에 앉도록 출발 높이·바닥을 원판 윗면으로
+  const PAD_R = 2.2, PAD_LIFT = 0.06;
+  const spawn = { x: sp.x, y: groundAt(sp.x, sp.z) + PAD_LIFT, z: sp.z };
   {
-    const pad = new THREE.Mesh(new THREE.CircleGeometry(2.2, 48), new THREE.MeshStandardMaterial({ map: padTexture(), roughness: 0.9, ...onGround(3) }));
+    const pad = new THREE.Mesh(new THREE.CircleGeometry(PAD_R, 48), new THREE.MeshStandardMaterial({ map: padTexture(), roughness: 0.9, ...onGround(3) }));
     pad.rotation.x = -Math.PI / 2;
-    pad.position.set(spawn.x, spawn.y + 0.06, spawn.z);
+    pad.position.set(spawn.x, spawn.y, spawn.z);
     pad.receiveShadow = true;
     scene.add(pad);
   }
@@ -662,8 +677,56 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
   const blds = data.buildings.map((b) => {
     let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
     for (let k = 0; k < b.p.length; k += 2) { x0 = Math.min(x0, b.p[k]); x1 = Math.max(x1, b.p[k]); z0 = Math.min(z0, b.p[k + 1]); z1 = Math.max(z1, b.p[k + 1]); }
-    return { p: b.p, top: b.t, x0, z0, x1, z1 };
+    const o = { p: b.p, top: b.t, x0, z0, x1, z1 };
+    // 경사지붕(네모 건물): hipRoof가 그리는 것과 똑같은 삼각형을 만들어 둠
+    if (data.buildings[0].s !== undefined && b.r === 1 && b.p.length === 8) {
+      o.tris = hipRoofTris(b.p, b.t);
+      o.peak = Math.max(...o.tris.map((t) => Math.max(t[1], t[4], t[7])));
+    }
+    return o;
   });
+  // 경사지붕이면 그 자리 지붕 높이 (그 자리를 덮는 삼각형에서 높이를 구함), 평지붕이면 옥상 높이
+  function roofAt(b, x, z) {
+    if (!b.tris) return b.top;
+    let best = b.top;
+    for (const t of b.tris) {
+      const [x1, y1, z1, x2, y2, z2, x3, y3, z3] = t;
+      const det = (z2 - z3) * (x1 - x3) + (x3 - x2) * (z1 - z3);
+      if (Math.abs(det) < 1e-9) continue;
+      const l1 = ((z2 - z3) * (x - x3) + (x3 - x2) * (z - z3)) / det;
+      const l2 = ((z3 - z1) * (x - x3) + (x1 - x3) * (z - z3)) / det;
+      const l3 = 1 - l1 - l2;
+      if (l1 >= -1e-6 && l2 >= -1e-6 && l3 >= -1e-6) best = Math.max(best, l1 * y1 + l2 * y2 + l3 * y3);
+    }
+    return best;
+  }
+  // 옥상 물건(물탱크·옥탑방·기계실)도 바닥으로 침: [반폭x, 반폭z(원이면 반지름), 높이, 원?]
+  const PROP_SIZE = [[1.1, 1.1, 1.9, true], [1.7, 1.5, 2.6, false], [2.75, 2.25, 3.6, false]];
+  const pgrid = new Map();
+  for (const pp of data.props || []) {
+    const key = Math.floor(pp[0] / BG) + ',' + Math.floor(pp[2] / BG);
+    if (!pgrid.has(key)) pgrid.set(key, []);
+    pgrid.get(key).push(pp);
+  }
+  function propAt(x, z) {
+    let best = null;
+    const ci = Math.floor(x / BG), cj = Math.floor(z / BG);
+    for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) {
+      for (const pp of pgrid.get(i + ',' + j) || []) {
+        const [hx, hz, h, round] = PROP_SIZE[pp[3]] || PROP_SIZE[0];
+        const dx = x - pp[0], dz = z - pp[2];
+        let ok;
+        if (round) ok = dx * dx + dz * dz <= hx * hx;
+        else { // 물건이 돌아간 만큼 되돌려서 네모 안인지 봄
+          const c = Math.cos(pp[4]), s = Math.sin(pp[4]);
+          const lx = dx * c + dz * s, lz = -dx * s + dz * c; // 그릴 때 -pp[4]만큼 돌렸으니 반대로
+          ok = Math.abs(lx) <= hx && Math.abs(lz) <= hz;
+        }
+        if (ok && (best === null || pp[1] + h > best)) best = pp[1] + h;
+      }
+    }
+    return best;
+  }
   blds.forEach((b, idx) => {
     for (let i = Math.floor(b.x0 / BG); i <= Math.floor(b.x1 / BG); i++)
       for (let j = Math.floor(b.z0 / BG); j <= Math.floor(b.z1 / BG); j++) {
@@ -690,9 +753,13 @@ export function buildCity(scene, data, { quality = 1, sat = null, renderer = nul
   // 드론이 옥상보다 높이 있을 때만 옥상을 바닥으로 침 (옆에서 날아들면 옥상으로 순간이동하지 않게)
   let probeY = Infinity;
   function floorAt(x, z) {
-    const g = groundAt(x, z);
+    let g = groundAt(x, z) + ground.liftAt(x, z); // 차도·인도·물길은 땅보다 조금 떠 있음
+    if ((x - spawn.x) ** 2 + (z - spawn.z) ** 2 < PAD_R * PAD_R) g = Math.max(g, spawn.y); // 이착륙장 원판 위
     const b = buildingAt(x, z);
-    return b && probeY >= b.top - 1 ? Math.max(g, b.top) : g;
+    if (b) { const r = roofAt(b, x, z); if (probeY >= r - 1) g = Math.max(g, r); }
+    const pt = propAt(x, z);
+    if (pt !== null && probeY >= pt - 1) g = Math.max(g, pt);
+    return g;
   }
   // 지난 장면 자리 → 지금 자리가 건물 벽 안으로 들어가면 벽 앞에서 멈춤
   function collide(prev, drone) {

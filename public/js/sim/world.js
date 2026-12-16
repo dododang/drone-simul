@@ -147,7 +147,7 @@ export function buildWorld(scene, { quality = 1 } = {}) {
     new THREE.MeshStandardMaterial({ map: padTexture(), roughness: 0.9, ...onGround(3) }),
   );
   pad.rotation.x = -Math.PI / 2;
-  pad.position.y = 0.03;
+  pad.position.y = 0.005; // 땅에 거의 붙여서 깔기 (드론이 원판 속에 묻히지 않게)
   pad.receiveShadow = true;
   scene.add(pad);
 

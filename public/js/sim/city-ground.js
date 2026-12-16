@@ -188,15 +188,45 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround, chun
   }
   const ASPHALT = 0, PAVER = 1, WHITE = 2, YELLOW = 3;
 
+  // 드론이 앉는 바닥용: 어느 자리에 길이 얼마나 떠 있는지 (10m 칸에 길 조각을 담아 둠)
+  const SG = 10, sgrid = new Map();
+  function addSurface(p, half, lift) {
+    for (let k = 0; k + 2 < p.length; k += 2) {
+      const seg = [p[k], p[k + 1], p[k + 2], p[k + 3], half, lift];
+      const i0 = Math.floor((Math.min(seg[0], seg[2]) - half) / SG), i1 = Math.floor((Math.max(seg[0], seg[2]) + half) / SG);
+      const j0 = Math.floor((Math.min(seg[1], seg[3]) - half) / SG), j1 = Math.floor((Math.max(seg[1], seg[3]) + half) / SG);
+      for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+        const key = i + ',' + j;
+        if (!sgrid.has(key)) sgrid.set(key, []);
+        sgrid.get(key).push(seg);
+      }
+    }
+  }
+  function liftAt(x, z) {
+    let best = 0;
+    for (const [ax, az, bx, bz, half, lift] of sgrid.get(Math.floor(x / SG) + ',' + Math.floor(z / SG)) || []) {
+      if (lift <= best) continue;
+      const dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz;
+      const t = l2 ? Math.max(0, Math.min(1, ((x - ax) * dx + (z - az) * dz) / l2)) : 0;
+      const ex = ax + dx * t - x, ez = az + dz * t - z;
+      if (ex * ex + ez * ez <= half * half) best = lift;
+    }
+    return best;
+  }
+  for (const s of data.streams || []) addSurface(s.p, s.w / 2, 0.12);
+
   for (const rd of data.roads) {
     const w = rd.w;
     if (rd.f) { // 인도·산책길: 보도블럭
       strip(PAVER, samples(rd.p, 3), -w / 2, w / 2, 0.08, 2, 2);
+      addSurface(rd.p, w / 2, 0.08);
       continue;
     }
     const sm = samples(rd.p, 3);
     // 차도 (아스팔트)
     strip(ASPHALT, sm, -w / 2, w / 2, 0.14, 4, 4);
+    addSurface(rd.p, w / 2, w >= 7 ? 0.16 : 0.14); // 넓은 길은 차선 높이까지
+    if (w >= 7) addSurface(rd.p, w / 2 + 2.2, 0.1);
     // 보도 (차 두 대 이상 다니는 길 양옆)
     if (w >= 7) {
       strip(PAVER, sm, w / 2, w / 2 + 2.2, 0.1, 2, 2);
@@ -211,7 +241,7 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround, chun
     const outJ = (a, b) => a.j > R && b.j > R;
     const dashed = (a, b) => outJ(a, b) && (a.d % 8) < 3; // 3m 칠하고 5m 비움
     const L = 0.16;   // 선 굵기
-    const lift = 0.2;
+    const lift = 0.16; // 아스팔트(0.14)보다 살짝 위
     if (!rd.o) {
       // 노란 중앙선 (큰 길은 두 줄)
       if (w >= 12) { strip(YELLOW, fine, -0.12 - L, -0.12, lift, 1, 1, outJ); strip(YELLOW, fine, 0.12, 0.12 + L, lift, 1, 1, outJ); }
@@ -265,5 +295,5 @@ export function buildRoads(scene, data, groundAt, { maxAniso = 8, onGround, chun
       (ch ? ch.group : scene).add(m);
     });
   }
-  return { detail: T.detail };
+  return { detail: T.detail, liftAt };
 }
