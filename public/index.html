@@ -112,7 +112,7 @@
   #home .hshade { position: absolute; inset: 0; pointer-events: none;
     background: linear-gradient(90deg, rgba(6,9,13,0.92) 0, rgba(6,9,13,0.75) 300px, rgba(6,9,13,0.15) 62%, rgba(6,9,13,0.55) 100%); }
   #home .hside { position: relative; z-index: 2; width: 300px; flex: none; padding: 28px 22px; display: flex; flex-direction: column; gap: 18px; }
-  #home .brand { display: flex; align-items: center; gap: 12px; }
+  #home .brand { display: flex; align-items: center; gap: 12px; cursor: pointer; user-select: none; }
   #home .logo { width: 40px; height: 40px; border-radius: 12px; background:
     radial-gradient(circle at 25% 25%, #fff 0 3px, transparent 4px), radial-gradient(circle at 75% 25%, #fff 0 3px, transparent 4px),
     radial-gradient(circle at 25% 75%, #fff 0 3px, transparent 4px), radial-gradient(circle at 75% 75%, #fff 0 3px, transparent 4px),
@@ -160,6 +160,22 @@
   #home .seg { display: flex; flex-wrap: wrap; gap: 6px; }
   #home .seg button { padding: 7px 12px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
   #home .seg button.sel { background: var(--accent); color: #062014; border-color: var(--accent); font-weight: 700; }
+  #home .row.wide { grid-template-columns: 1fr; gap: 10px; }
+  #home .stickCards { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 10px; }
+  #home .stickCards > button { text-align: left; border-radius: 12px; padding: 12px; background: rgba(0,0,0,0.25); border: 2px solid var(--line);
+    color: var(--text); font: inherit; cursor: pointer; min-width: 0; }
+  #home .stickCards > button:hover { border-color: rgba(61,220,151,0.5); }
+  #home .stickCards > button.sel { border-color: var(--accent); background: rgba(61,220,151,0.07); }
+  #home .stickCards .t { font-size: 15px; font-weight: 700; display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+  #home .stickCards .badge { font-size: 10px; font-weight: 700; color: #0b0f14; background: var(--accent); padding: 2px 7px; border-radius: 999px; }
+  #home .stickCards .d { font-size: 12px; color: var(--dim); line-height: 1.55; }
+  #home .stickCards .d b { color: var(--text); font-weight: 600; }
+  #home .stickCards .rc { display: flex; gap: 8px; margin: 6px 0 8px; }
+  #home .stickCards .stick { flex: 1; border: 1px solid var(--line); border-radius: 10px; padding: 6px 4px; text-align: center; font-size: 11px; line-height: 1.35; }
+  #home .stickCards .stick .name { color: var(--dim); font-size: 10px; margin-bottom: 3px; }
+  #home .stickCards .ud .u { color: #ff5a4e; } #home .stickCards .ud .dn { color: #45c46a; }
+  #home .stickCards .lr { color: var(--dim); margin-top: 3px; }
+  @media (max-width: 560px) { #home .stickCards { grid-template-columns: 1fr; } }
   #home input[type=range] { width: 100%; accent-color: #3ddc97; }
   #home .rangeRow { display: grid; grid-template-columns: 1fr 52px; align-items: center; gap: 10px; }
   #home .rangeRow output { text-align: right; font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; }
@@ -259,7 +275,7 @@
   <canvas id="homeView"></canvas>
   <div class="hshade"></div>
   <aside class="hside">
-    <div class="brand"><div class="logo"></div><div><div class="t1">드론 시뮬레이터</div><div class="t2">PC + 휴대폰 조종기</div></div></div>
+    <div class="brand" id="hBrand" title="새로고침" onclick="location.reload()"><div class="logo"></div><div><div class="t1">드론 시뮬레이터</div><div class="t2">PC + 휴대폰 조종기</div></div></div>
     <nav id="hnav">
       <button data-tab="start" class="sel"><span class="n">시작</span><span class="d">맵 · 드론 · 시점 · 조종 장치</span></button>
       <button data-tab="settings"><span class="n">설정</span><span class="d" id="sumSettings"></span></button>

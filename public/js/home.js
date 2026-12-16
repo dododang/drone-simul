@@ -34,7 +34,6 @@ const VIEW_DESC = {
   top: '위에서 내려다봐요. 드론 앞쪽이 항상 화면 위쪽이에요.',
   side: '드론 오른쪽에서 나란히 따라가요. 나는 모습을 옆에서 보기 좋아요.',
 };
-const STICK_NAMES = { mode2: '모드 1 · 왼쪽 스틱 높이', mode1: '모드 2 · 오른쪽 스틱 높이' };
 const DEVICES = {
   phone: { name: '휴대폰', desc: '휴대폰 화면이 조종기가 돼요. 같은 와이파이에서 QR 코드를 찍어요.' },
   keyboard: { name: '키보드', desc: 'PC 키보드로 조종해요. 휴대폰 없이 바로 할 수 있어요.' },
@@ -61,6 +60,22 @@ const statBar = (label, v) => `<div class="stat"><span>${label}</span><i><b styl
 const seg = (name, options, value) => `<div class="seg" data-seg="${name}">${Object.entries(options).map(([k, v]) =>
   `<button data-v="${esc(k)}" class="${String(value) === String(k) ? 'sel' : ''}">${esc(v)}</button>`).join('')}</div>`;
 const range = (name, min, max, step, value, fmt) => `<div class="rangeRow"><input type="range" data-range="${name}" min="${min}" max="${max}" step="${step}" value="${value}"><output data-out="${name}">${fmt(value)}</output></div>`;
+// 조종 방식 고르기: 휴대폰 화면과 같은 카드 (스틱 그림 + 설명)
+const STICK_CARDS = [
+  { v: 'mode2', title: '모드 1', badge: '추천',
+    L: ['▲ 상승', '▼ 하강', '스로틀', '방향 회전 (러더)'], R: ['▲ 전진', '▼ 후진', '엘리베이터', '좌우 이동 (에일러론)'],
+    d: '요즘 나오는 드론 대부분이 처음부터 이 방식이에요. <b>왼손은 높이와 방향</b>, <b>오른손은 어디로 갈지</b>를 맡아요. 처음 배운다면 이걸 고르세요.' },
+  { v: 'mode1', title: '모드 2',
+    L: ['▲ 전진', '▼ 후진', '엘리베이터', '방향 회전 (러더)'], R: ['▲ 상승', '▼ 하강', '스로틀', '좌우 이동 (에일러론)'],
+    d: '앞뒤 움직임과 높이가 서로 다른 손에 나뉘어 있어요. <b>오른손이 높이와 좌우</b>, <b>왼손이 앞뒤와 방향</b>을 맡아요. 일본 등에서 많이 쓰고, 이 방식으로 배웠다면 이걸 고르세요.' },
+];
+const stickBox = (name, [u, dn, what, lr]) => `<div class="stick"><div class="name">${name}</div>
+  <div class="ud"><span class="u">${u}</span> / <span class="dn">${dn}</span></div><div class="ud">${what}</div><div class="lr">◀ ▶ ${lr}</div></div>`;
+const stickCards = () => `<div class="stickCards" data-seg="stickMode">${STICK_CARDS.map((c) =>
+  `<button data-v="${c.v}" class="${S.stickMode === c.v ? 'sel' : ''}">
+    <div class="t">${c.title}${c.badge ? ` <span class="badge">${c.badge}</span>` : ''}</div>
+    <div class="rc">${stickBox('왼쪽 스틱', c.L)}${stickBox('오른쪽 스틱', c.R)}</div>
+    <div class="d">${c.d}</div></button>`).join('')}</div>`;
 const FMT = { sens: (v) => Math.round(v * 100) + '%', expo: (v) => Math.round(v * 100) + '%', volume: (v) => Math.round(v * 100) + '%' };
 
 // 본 화면(tab: 시작·설정) 위에, 고를 때는 선택 창(modal: 맵·드론·시점·조종 장치)을 하나 더 띄움
@@ -138,7 +153,7 @@ function panelHtml(t) {
     h = `<div class="hpanel"><h2>설정</h2><p class="lead">바꾸면 바로 저장돼요.</p>
       <div class="rows">
         <div class="row"><div class="k">비행 모드<small>${esc(FLIGHT_MODES[S.flightMode].desc)}</small></div>${seg('flightMode', Object.fromEntries(Object.entries(FLIGHT_MODES).map(([k, m]) => [k, m.name])), S.flightMode)}</div>
-        <div class="row"><div class="k">조종 방식<small>어느 스틱으로 높이를 조종할지. 휴대폰·게임패드에 적용돼요</small></div>${seg('stickMode', STICK_NAMES, S.stickMode)}</div>
+        <div class="row wide"><div class="k">조종 방식<small>어느 스틱으로 무엇을 움직일지 정하는 방식이에요. 실제 조종기와 똑같이 두 가지가 있고, 휴대폰·게임패드에 적용돼요</small></div>${stickCards()}</div>
         <div class="row"><div class="k">조종 감도<small>클수록 스틱을 조금만 밀어도 크게 움직여요</small></div>${range('sens', 0.5, 1.5, 0.05, S.sens, FMT.sens)}</div>
         <div class="row"><div class="k">가운데 부드럽게<small>클수록 스틱을 살짝 밀 때 더 섬세하게</small></div>${range('expo', 0, 0.8, 0.05, S.expo, FMT.expo)}</div>
         <div class="row"><div class="k">소리 크기</div>${range('volume', 0, 1, 0.05, S.volume, FMT.volume)}</div>
